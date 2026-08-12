@@ -17,16 +17,57 @@ Write-Host "==> 2/4 shell (Release)"
 dotnet build "$root/src/ModelPreviewer.slnx" -c Release
 if ($LASTEXITCODE -ne 0) { throw "shell build failed" }
 
-$shellBin  = "$root/src/ModelPreviewer.Shell/bin/Release"
-$webFolder = "$shellBin/Web"
+# Everything we ship is copied into the Register project's output (it references
+# the Shell project), so it's the single source folder.
+$srcBin    = "$root/src/ModelPreviewer.Shell.Register/bin/x64/Release"
+$webFolder = "$srcBin/Web"
 
-Write-Host "==> 3/4 harvest Web/ bundle"
-wix harvest dir "$webFolder" -o "$PSScriptRoot/WebFiles.wxs" -cg WebFiles -dr WEBDIR -scom -sreg -sfrag
-if ($LASTEXITCODE -ne 0) { throw "harvest failed" }
+Write-Host "==> 3/4 generate WebFiles.wxs (Web/ bundle, excluding test-models)"
+function Gen-WebFiles($folder, $outFile) {
+    $files = Get-ChildItem -LiteralPath $folder -Recurse -File |
+        Where-Object { $_.FullName -notmatch '[\\/]test-models[\\/]' }
+
+    # Map each relative subdir (e.g. 'assets', 'draco') to a Directory Id.
+    $dirIds = @{ '' = 'WEBDIR' }
+    foreach ($f in $files) {
+        $relDir = $f.DirectoryName.Substring($folder.Length).TrimStart('\','/')
+        if (-not $dirIds.ContainsKey($relDir)) {
+            $dirIds[$relDir] = 'web.' + ($relDir.Replace('\','.').Replace('/','.'))
+        }
+    }
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
+    [void]$sb.AppendLine('<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">')
+    [void]$sb.AppendLine('  <Fragment>')
+    [void]$sb.AppendLine('    <DirectoryRef Id="WEBDIR">')
+    foreach ($k in ($dirIds.Keys | Where-Object { $_ -ne '' })) {
+        $leaf = ($k -split '[/\\]')[-1]
+        [void]$sb.AppendLine('      <Directory Id="' + $dirIds[$k] + '" Name="' + $leaf + '" />')
+    }
+    [void]$sb.AppendLine('    </DirectoryRef>')
+    [void]$sb.AppendLine('    <ComponentGroup Id="WebFiles">')
+    $i = 0
+    foreach ($f in $files) {
+        $relDir = $f.DirectoryName.Substring($folder.Length).TrimStart('\','/')
+        $dirId  = $dirIds[$relDir]
+        $guid   = [guid]::NewGuid().ToString().ToUpper()
+        [void]$sb.AppendLine('      <Component Id="webcomp' + $i + '" Guid="{' + $guid + '}" Directory="' + $dirId + '">')
+        [void]$sb.AppendLine('        <File Id="webfile' + $i + '" Source="' + $f.FullName + '" />')
+        [void]$sb.AppendLine('      </Component>')
+        $i++
+    }
+    [void]$sb.AppendLine('    </ComponentGroup>')
+    [void]$sb.AppendLine('  </Fragment>')
+    [void]$sb.AppendLine('</Wix>')
+    $sb.ToString() | Set-Content -LiteralPath $outFile -Encoding UTF8
+}
+Gen-WebFiles $webFolder "$PSScriptRoot/WebFiles.wxs"
+Write-Host "    generated $((Get-ChildItem $webFolder -Recurse -File | Where-Object { $_.FullName -notmatch 'test-models' }).Count) web file entries"
 
 Write-Host "==> 4/4 build MSI"
 New-Item -ItemType Directory -Force -Path "$PSScriptRoot/bin" | Out-Null
-wix build "$PSScriptRoot/ModelPreviewer.wxs" "$PSScriptRoot/WebFiles.wxs" -o "$PSScriptRoot/bin/ModelPreviewer.msi"
+wix build "$PSScriptRoot/ModelPreviewer.wxs" "$PSScriptRoot/WebFiles.wxs" -o "$PSScriptRoot/bin/ModelPreviewer.msi" -arch x64
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
 
 Write-Host "==> Done: $PSScriptRoot/bin/ModelPreviewer.msi"

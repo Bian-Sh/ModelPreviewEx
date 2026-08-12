@@ -2,5 +2,8 @@
   <Project Path="../tests/ModelPreviewer.Shell.Tests/ModelPreviewer.Shell.Tests.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="ModelPreviewer.Shell/ModelPreviewer.Shell.csproj" />
 </Solution>

@@ -36,6 +36,20 @@ namespace ModelPreviewer.Shell.Thumbnails
             Controls.Add(webView);
         }
 
+        // WS_EX_NOACTIVATE: the form is created and runs its message pump for
+        // WebView2, but never becomes the foreground window — so generating a
+        // thumbnail doesn't steal focus from Explorer (which was making the
+        // Explorer window appear to minimize/flicker on file selection).
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                return cp;
+            }
+        }
+
         protected override async void OnLoad(EventArgs e)
         {
             base.OnLoad(e);

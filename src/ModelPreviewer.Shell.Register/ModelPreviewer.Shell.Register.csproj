@@ -17,4 +17,17 @@
     <ProjectReference Include="..\ModelPreviewer.Shell\ModelPreviewer.Shell.csproj" />
   </ItemGroup>
 
+  <!-- The registered Shell DLL is loaded from THIS project's output folder at
+       runtime (its CodeBase points here), so the Web/ viewer bundle must be
+       copied here too — otherwise the preview can't find the viewer. -->
+  <Target Name="CopyViewerBundle" BeforeTargets="Build">
+    <ItemGroup>
+      <ViewerFiles Include="$(ProjectDir)..\ModelPreviewer.Shell\Web\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ViewerFiles)"
+          DestinationFolder="$(OutDir)Web\%(RecursiveDir)"
+          Condition="Exists('$(ProjectDir)..\ModelPreviewer.Shell\Web')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

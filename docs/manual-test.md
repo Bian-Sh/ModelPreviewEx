@@ -6,13 +6,13 @@ Build everything, then run the registration tool elevated:
 
     cd "D:/projects/3D Preview"
     dotnet build src/ModelPreviewer.slnx -c Debug
-    src/ModelPreviewer.Shell/bin/Debug/ModelPreviewer.Shell.Register.exe register
+    src/ModelPreviewer.Shell.Register/bin/Debug/ModelPreviewer.Shell.Register.exe register
 
 (UAC prompt appears — machine-wide COM registration.)
 
 To remove:
 
-    src/ModelPreviewer.Shell/bin/Debug/ModelPreviewer.Shell.Register.exe unregister
+    src/ModelPreviewer.Shell.Register/bin/Debug/ModelPreviewer.Shell.Register.exe unregister
 
 After (un)registering, restart Explorer so it reloads the preview handler list:
 

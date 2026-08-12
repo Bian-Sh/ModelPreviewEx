@@ -10,6 +10,11 @@
     <Version>0.1.0</Version>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- SharpShell's AssociationType.FileExtension is deprecated in favour of
+         ClassOfExtension, but FileExtension is the reliable way to attach shell
+         handlers directly to (often classless) extensions like .glb/.fbx, so we
+         use it deliberately and silence the deprecation. -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

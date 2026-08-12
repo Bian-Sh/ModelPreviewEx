@@ -18,15 +18,15 @@ Get-Process prevhost, dllhost, msedgewebview2 -ErrorAction SilentlyContinue |
     ForEach-Object { try { $_.Kill() } catch {} }
 Start-Sleep -Seconds 1
 
-# Single-string argument form is the most predictable with Start-Process; the
-# path is backslash-normalized above so msiexec doesn't misread '/' as a flag.
+# -Verb RunAs forces a UAC prompt so msiexec runs elevated (required for a
+# per-machine MSI) even if this script's host isn't elevated.
 Write-Host "==> 3/5 uninstall previous version"
-$p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /quiet /norestart" -Wait -PassThru
-Write-Host "    uninstall exit: $($p.ExitCode)"
+$p = Start-Process msiexec.exe -Verb RunAs -ArgumentList "/x `"$msi`" /quiet /norestart" -Wait -PassThru
+Write-Host "    uninstall exit: $($p.ExitCode)  (1605 = nothing installed, OK)"
 Start-Sleep -Seconds 2
 
 Write-Host "==> 4/5 install new version"
-$p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart /l*v `"$log`"" -Wait -PassThru
+$p = Start-Process msiexec.exe -Verb RunAs -ArgumentList "/i `"$msi`" /quiet /norestart /l*v `"$log`"" -Wait -PassThru
 Write-Host "    install exit: $($p.ExitCode)"
 if ($p.ExitCode -ne 0) {
     Write-Host "    --- last 20 lines of $log ---"

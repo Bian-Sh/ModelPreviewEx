@@ -4,6 +4,29 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>3D Model Preview</title>
+    <script>
+      // Diagnostics: runs before the module bundle. Reports page start and any
+      // global JS error / unhandled rejection to the WebView2 host so they land
+      // in preview.log (we have no console access in the shell).
+      (function () {
+        window.__pageBoot = 'inline@' + location.href;
+        function send(payload) {
+          try { window.chrome.webview.postMessage(payload); } catch (_) {}
+        }
+        send({ source: 'model-previewer', type: 'page-start', href: location.href });
+        window.addEventListener('error', function (e) {
+          window.__pageError = (e.message || '') + ' @' + (e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || '');
+          send({ source: 'model-previewer', type: 'page-error',
+            message: (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || '') });
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason;
+          window.__pageError = 'unhandled: ' + ((r && r.message) ? r.message : String(r));
+          send({ source: 'model-previewer', type: 'page-unhandledrejection',
+            message: (r && r.message) ? r.message : String(r) });
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="app">

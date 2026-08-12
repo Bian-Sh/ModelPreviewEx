@@ -57,9 +57,26 @@ namespace ModelPreviewer.Shell.Preview
 
                 // Capture JS-side diagnostics: navigation result and messages
                 // posted by the viewer (model size / camera distance / load errors).
-                webView.CoreWebView2.NavigationCompleted += (s, e) =>
+                webView.CoreWebView2.NavigationCompleted += async (s, e) =>
+                {
                     PreviewLog.Info($"NavigationCompleted: success={e.IsSuccess} httpStatus={e.HttpStatusCode}"
                         + (e.IsSuccess ? string.Empty : " webError=" + e.WebErrorStatus));
+                    if (!e.IsSuccess) return;
+                    try
+                    {
+                        // Read viewer status via ExecuteScriptAsync (the postMessage
+                        // channel turned out unreliable). Probe now and again after
+                        // the model has had time to load.
+                        var p1 = await webView.CoreWebView2.ExecuteScriptAsync(
+                            "JSON.stringify({boot:window.__pageBoot, status:window.__viewerStatus, pageError:window.__pageError})");
+                        PreviewLog.Info("JS probe @nav: " + p1);
+                        await System.Threading.Tasks.Task.Delay(3000);
+                        var p2 = await webView.CoreWebView2.ExecuteScriptAsync(
+                            "JSON.stringify({status:window.__viewerStatus, frames:window.__frames, hidden:document.hidden, visState:document.visibilityState, cw:(document.getElementById('canvas')||{}).width, ch:(document.getElementById('canvas')||{}).height, cssW:(document.getElementById('canvas')||{}).clientWidth, cssH:(document.getElementById('canvas')||{}).clientHeight, pageError:window.__pageError, errText:(document.getElementById('error')||{}).textContent})");
+                        PreviewLog.Info("JS probe @+3s: " + p2);
+                    }
+                    catch (Exception pex) { PreviewLog.Error("JS probe", pex); }
+                };
                 webView.CoreWebView2.WebMessageReceived += (s, e) =>
                     PreviewLog.Info("JS message: " + e.TryGetWebMessageAsString());
 

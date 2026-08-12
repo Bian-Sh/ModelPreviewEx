@@ -75,8 +75,16 @@ namespace ModelPreviewer.Shell.Hosting
                     var userDataFolder = System.IO.Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                         "ModelPreviewer", "EBWebView");
+                    // --disable-gpu: in the Explorer preview-pane surrogate, GPU
+                    // compositing fails (page renders internally but shows a white
+                    // surface and requestAnimationFrame is starved). Software
+                    // compositing fixes both.
+                    var options = new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
+                    {
+                        AdditionalBrowserArguments = "--disable-gpu"
+                    };
                     s_environmentTask = Microsoft.Web.WebView2.Core.CoreWebView2Environment
-                        .CreateAsync(null, userDataFolder, null);
+                        .CreateAsync(null, userDataFolder, options);
                 }
                 return s_environmentTask;
             }

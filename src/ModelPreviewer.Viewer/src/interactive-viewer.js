@@ -55,6 +55,7 @@ function showError(container, message) {
 // Boots the renderer/scene/camera, loads the model, and either renders a single
 // frame (thumbnail mode) or runs an interactive loop with a toolbar.
 export async function startViewer({ canvas, container, params }) {
+  window.__viewerStatus = 'viewer-starting';
   const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
@@ -80,7 +81,9 @@ export async function startViewer({ canvas, container, params }) {
   resize();
 
   let raf = 0;
+  window.__frames = 0;
   const tick = () => {
+    window.__frames++;
     controls.update();
     renderer.render(scene, camera);
     if (params.mode === 'interactive') raf = requestAnimationFrame(tick);
@@ -89,6 +92,7 @@ export async function startViewer({ canvas, container, params }) {
   let modelRoot = null;
   if (params.model) {
     try {
+      window.__viewerStatus = 'loading:' + params.model;
       modelRoot = await loadModel(params.model);
       scene.add(modelRoot);
       const box = new Box3().setFromObject(modelRoot);
@@ -104,16 +108,19 @@ export async function startViewer({ canvas, container, params }) {
       camera.lookAt(frame.target);
       camera.updateProjectionMatrix();
       controls.update();
+      window.__viewerStatus = 'loaded|size=' + boxSize.x.toFixed(2) + ',' + boxSize.y.toFixed(2) + ',' + boxSize.z.toFixed(2) + '|dist=' + frame.distance.toFixed(2) + '|verts=' + countVertices(modelRoot);
       reportToHost('loaded', {
         size: [boxSize.x, boxSize.y, boxSize.z],
         distance: frame.distance,
         vertices: countVertices(modelRoot),
       });
     } catch (err) {
+      window.__viewerStatus = 'error|' + (err.message || err);
       showError(container, `Не удалось загрузить модель: ${err.message || err}`);
       reportToHost('error', { message: String(err.message || err) });
     }
   } else {
+    window.__viewerStatus = 'no-model';
     reportToHost('info', { message: 'no model param' });
   }
 

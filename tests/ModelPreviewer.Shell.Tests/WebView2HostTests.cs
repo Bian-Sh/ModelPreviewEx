@@ -1,0 +1,43 @@
+using ModelPreviewer.Shell.Hosting;
+using Xunit;
+
+namespace ModelPreviewer.Shell.Tests
+{
+    public class WebView2HostTests
+    {
+        [Fact]
+        public void BuildPreviewUrl_BuildsExpectedUrlForSimplePath()
+        {
+            var url = WebView2Host.BuildPreviewUrl(@"C:\models\duck.glb");
+            Assert.Equal(
+                "https://viewer.app/index.html?mode=interactive&model=https%3A%2F%2Fmodel.local%2Fduck.glb",
+                url);
+        }
+
+        [Fact]
+        public void BuildPreviewUrl_AlwaysUsesInteractiveMode()
+        {
+            var url = WebView2Host.BuildPreviewUrl(@"D:\stuff\a.fbx");
+            Assert.Contains("mode=interactive", url);
+        }
+
+        [Fact]
+        public void BuildPreviewUrl_EncodesSpacesAndNonAscii()
+        {
+            var url = WebView2Host.BuildPreviewUrl(@"C:\my models\модель.gltf");
+            // No raw spaces or non-ascii survive in the query string.
+            Assert.DoesNotContain(" ", url);
+            Assert.DoesNotContain("модель", url);
+            // The model host origin is still present (its letters/dots aren't escaped).
+            Assert.Contains("model.local", url);
+        }
+
+        [Fact]
+        public void BuildPreviewUrl_HandlesFileInRoot()
+        {
+            var url = WebView2Host.BuildPreviewUrl(@"C:\duck.glb");
+            Assert.EndsWith("duck.glb", url);
+            Assert.Contains("https%3A%2F%2Fmodel.local%2Fduck.glb", url);
+        }
+    }
+}

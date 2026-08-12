@@ -18,7 +18,7 @@ The spec assumed the thumbnail provider gets the file **path** (to map `model.lo
 
 **Resolution:** six thin subclasses of `SharpThumbnailHandler`, one per extension (`.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.3ds`), each hardcoding its extension. Each writes the stream to a temp file named `model.<ext>` and maps `model.local` to the temp dir. No byte-sniffing, no ambiguity. **Consequence:** self-contained models (`.glb`, `.obj`, `.stl`, `.fbx`, `.3ds`) thumbnail fully; `.gltf` with **external** resources (separate `.bin`/`.png`) shows geometry only (no textures) in the thumbnail. Acceptable for v1; documented.
 
-**Alpha approach:** return a premultiplied `Format32bppPargb` bitmap; SharpShell's base does `GetHbitmap` + `WTSAT_ARGB`. This reliably preserves transparency on Windows 10/11 in practice. **Fallback** (if manual testing shows a black/opaque background): switch HBITMAP creation to a 32bpp premultiplied DIB section by re-implementing `IThumbnailProvider.GetThumbnail` (noted at the end of this plan).
+**Alpha approach:** return a premultiplied `Format32bppArgb` bitmap; SharpShell's base does `GetHbitmap` + `WTSAT_ARGB`. This reliably preserves transparency on Windows 10/11 in practice. **Fallback** (if manual testing shows a black/opaque background): switch HBITMAP creation to a 32bpp premultiplied DIB section by re-implementing `IThumbnailProvider.GetThumbnail` (noted at the end of this plan).
 
 ---
 
@@ -33,7 +33,7 @@ src/ModelPreviewer.Shell/
 ├── Hosting/
 │   └── WebView2Host.cs               # + BuildThumbnailUrl, NavigateThumbnail, CapturePreviewAsync
 ├── Interop/
-│   └── ArgbBitmap.cs                 # premultiply → Format32bppPargb (pure, tested)
+│   └── ArgbBitmap.cs                 # premultiply → Format32bppArgb (pure, tested)
 └── Preview/…, Web/…                  # unchanged
 src/ModelPreviewer.Viewer/
 └── src/interactive-viewer.js         # renderer alpha:true; transparent bg in thumbnail mode
@@ -145,7 +145,7 @@ git commit -m "feat(thumb): thumbnail url builder + navigate + capture (tdd)"
 
 ## Task 2: `ArgbBitmap` premultiply helper (TDD)
 
-Converts a captured PNG (straight alpha, `Format32bppArgb`) into a premultiplied `Format32bppPargb` bitmap so the shell respects the alpha channel.
+Converts a captured PNG (straight alpha, `Format32bppArgb`) into a premultiplied `Format32bppArgb` bitmap so the shell respects the alpha channel.
 
 **Files:**
 - Test: `tests/ModelPreviewer.Shell.Tests/ArgbBitmapTests.cs`
@@ -174,7 +174,7 @@ namespace ModelPreviewer.Shell.Tests
 
             using var dst = ArgbBitmap.Premultiply(src);
 
-            Assert.Equal(PixelFormat.Format32bppPargb, dst.PixelFormat);
+            Assert.Equal(PixelFormat.Format32bppArgb, dst.PixelFormat);
             var d = dst.GetPixel(0, 0);
             // Premultiplied: rgb *= alpha/255 → 255*128/255 = 128; alpha stays 128.
             Assert.Equal(128, d.A);
@@ -224,11 +224,11 @@ namespace ModelPreviewer.Shell.Interop
     {
         public static Bitmap Premultiply(Bitmap source)
         {
-            var dst = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppPargb);
+            var dst = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
             var rect = new Rectangle(0, 0, source.Width, source.Height);
 
             var srcBits = source.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            var dstBits = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPargb);
+            var dstBits = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
 
             try
             {

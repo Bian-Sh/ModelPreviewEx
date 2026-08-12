@@ -40,12 +40,13 @@ namespace ModelPreviewer.Shell.Hosting
         /// </summary>
         public async System.Threading.Tasks.Task InitializeAsync()
         {
-            // WebView2 allows only ONE environment per user-data-folder per
-            // process. A preview handler is instantiated many times inside one
-            // prevhost.exe; if each instance created its own environment on the
-            // same folder, the second would fail with ERROR_BUSY (0x800700AA).
-            // So we create the environment once per process and reuse it.
-            var environment = await GetEnvironmentAsync();
+            // Create the environment fresh on THIS thread and use it on THIS
+            // thread. WebView2 environments are thread-affined (must be used on
+            // the thread that created them) AND only one may exist per
+            // user-data-folder per process (ERROR_BUSY otherwise). A unique
+            // folder per use sidesteps both: each thread gets its own env on its
+            // own folder, so no cross-thread access and no folder contention.
+            var environment = await CreateEnvironmentAsync();
 
             await webView.EnsureCoreWebView2Async(environment);
 
@@ -61,33 +62,23 @@ namespace ModelPreviewer.Shell.Hosting
                 Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
         }
 
-        // Process-wide shared WebView2 environment (one browser process for all
-        // preview-handler instances in this prevhost.exe).
-        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> s_environmentTask;
-        private static readonly object s_environmentLock = new object();
-
-        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> GetEnvironmentAsync()
+        // One environment PER USE, created on the using thread, with a UNIQUE
+        // user-data folder (under temp, so the OS reclaims it). See InitializeAsync.
+        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> CreateEnvironmentAsync()
         {
-            lock (s_environmentLock)
+            var userDataFolder = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "ModelPreviewer_wv2_" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(userDataFolder);
+            // --disable-gpu: in the Explorer surrogates, GPU compositing fails
+            // (page renders internally but shows a white surface and rAF is
+            // starved). Software compositing fixes both.
+            var options = new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
             {
-                if (s_environmentTask == null)
-                {
-                    var userDataFolder = System.IO.Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "ModelPreviewer", "EBWebView");
-                    // --disable-gpu: in the Explorer preview-pane surrogate, GPU
-                    // compositing fails (page renders internally but shows a white
-                    // surface and requestAnimationFrame is starved). Software
-                    // compositing fixes both.
-                    var options = new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
-                    {
-                        AdditionalBrowserArguments = "--disable-gpu"
-                    };
-                    s_environmentTask = Microsoft.Web.WebView2.Core.CoreWebView2Environment
-                        .CreateAsync(null, userDataFolder, options);
-                }
-                return s_environmentTask;
-            }
+                AdditionalBrowserArguments = "--disable-gpu"
+            };
+            return Microsoft.Web.WebView2.Core.CoreWebView2Environment
+                .CreateAsync(null, userDataFolder, options);
         }
 
         /// <summary>

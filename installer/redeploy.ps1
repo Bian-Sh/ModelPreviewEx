@@ -4,24 +4,35 @@
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."
-$msi  = "$root/installer/bin/ModelPreviewer.msi"
+$msi  = Join-Path $root "installer\bin\ModelPreviewer.msi"   # backslashes, no mixed slashes
+$log  = Join-Path $env:TEMP "mp_install.log"
 
 Write-Host "==> 1/5 build MSI"
 & powershell -ExecutionPolicy Bypass -File "$root/installer/build.ps1"
+
+if (-not (Test-Path $msi)) { Write-Error "MSI not found: $msi" }
+Write-Host "    MSI: $msi"
 
 Write-Host "==> 2/5 kill shell surrogates (release the DLL)"
 Get-Process prevhost, dllhost, msedgewebview2 -ErrorAction SilentlyContinue |
     ForEach-Object { try { $_.Kill() } catch {} }
 Start-Sleep -Seconds 1
 
+# Single-string argument form is the most predictable with Start-Process; the
+# path is backslash-normalized above so msiexec doesn't misread '/' as a flag.
 Write-Host "==> 3/5 uninstall previous version"
-$proc = Start-Process msiexec -ArgumentList "/x `"$msi`" /quiet /norestart" -Wait -PassThru
-Write-Host "    uninstall exit: $($proc.ExitCode)"
+$p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /quiet /norestart" -Wait -PassThru
+Write-Host "    uninstall exit: $($p.ExitCode)"
 Start-Sleep -Seconds 2
 
 Write-Host "==> 4/5 install new version"
-$proc = Start-Process msiexec -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
-if ($proc.ExitCode -ne 0) { Write-Error "install failed (exit $($proc.ExitCode))" }
+$p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart /l*v `"$log`"" -Wait -PassThru
+Write-Host "    install exit: $($p.ExitCode)"
+if ($p.ExitCode -ne 0) {
+    Write-Host "    --- last 20 lines of $log ---"
+    Get-Content $log -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
+    Write-Error "install failed (exit $($p.ExitCode)); see $log"
+}
 Start-Sleep -Seconds 2
 
 Write-Host "==> 5/5 restart Explorer"

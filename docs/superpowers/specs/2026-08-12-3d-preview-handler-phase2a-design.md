@@ -141,8 +141,8 @@ WebView2 требует HWND и message pump. Суррогат `prevhost.exe` и
 ## 9. Сборка и регистрация
 
 - **Сборка:** MSBuild (VS2022, полный путь, т.к. не на PATH) собирает `src/ModelPreviewer.Shell/ModelPreviewer.Shell.csproj` (target `net48`, `Platform = x64`, packages: SharpShell, Microsoft.Web.WebView2). Pre-build: копирование `Web/` (staged-бандл Фазы 1) в выходной каталог как content; если `Web/` пуст — предупреждение.
-- **Регистрация (dev):** per-user, без прав админа, через SharpShell `ServerRegistrationManager.RegisterServer(RegistrationType.OSUser, typeof(...))`. Ассоциации: `.obj .stl .gltf .glb .fbx .3ds`.
-- **Per-machine регистрация** (с админом) и MSI — Фаза 3 (инсталлятор).
+- **Регистрация (dev):** машинная (HKLM), **требует прав админа** — SharpShell не имеет per-user режима (`RegistrationType` только `OS32Bit`/`OS64Bit`, его `PreviewHandlerRegistrar` пишет в HKLM). Это стандарт для COM preview-handler'ов. Выполняется консольным инструментом `ModelPreviewer.Shell.Register.exe` (запуск с UAC) через `ServerRegistrationManager.InstallServer`+`RegisterServer`. Ассоциации: `.obj .stl .gltf .glb .fbx .3ds`.
+- **Per-machine регистрация** через MSI — Фаза 3 (инсталлятор).
 - **Bitness:** x64 (под современный `explorer.exe`/`prevhost.exe`).
 
 ## 10. Структура проекта (Phase 2a)

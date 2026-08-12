@@ -13,8 +13,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "copy-to-shell failed" }
 } finally { Pop-Location }
 
-Write-Host "==> 2/4 shell (Release)"
-dotnet build "$root/src/ModelPreviewer.slnx" -c Release
+Write-Host "==> 2/4 shell (Release, x64)"
+# Build the Register project directly with -p:Platform=x64 so the output is
+# deterministically bin/x64/Release (the .wxs Source paths expect it). The
+# solution has no Release|x64 config, and building it without a platform lands
+# in bin/Release — a mismatch that previously packaged a stale DLL.
+dotnet build "$root/src/ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj" -c Release -p:Platform=x64
 if ($LASTEXITCODE -ne 0) { throw "shell build failed" }
 
 # Everything we ship is copied into the Register project's output (it references

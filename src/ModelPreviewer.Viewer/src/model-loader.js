@@ -57,11 +57,15 @@ export function formatLoadError(url, err) {
 }
 
 // Loads a model from a URL using the registry-selected loader.
-// `base` (the model's directory) is passed to the loader so relative texture
-// paths (glTF / FBX / 3DS) resolve next to the model. For glTF, DRACO-compressed
-// meshes are decoded using a locally-vendored decoder.
+// External resources (textures, .bin, .mtl) live next to the model, so the
+// loader's path is set to the model's directory. The FILENAME (not the full
+// URL) is passed to load(), because FileLoader prepends `this.path` to its
+// argument — passing the full URL together with a path would double-resolve it
+// (e.g. '/a//a/duck.glb') and 404. For glTF, DRACO-compressed meshes are
+// decoded using a locally-vendored decoder.
 export async function loadModel(url, { onProgress } = {}) {
   const filename = decodeURIComponent(url.split('/').pop().split('?')[0]);
+  const base = url.includes('/') ? url.slice(0, url.lastIndexOf('/') + 1) : '';
   const Loader = getLoaderForFile(filename);
   const loader = new Loader();
 
@@ -69,14 +73,16 @@ export async function loadModel(url, { onProgress } = {}) {
     loader.setDRACOLoader(getDracoLoader());
   }
 
-  const base = url.includes('/') ? url.slice(0, url.lastIndexOf('/') + 1) : '';
-  if (typeof loader.setResourcePath === 'function') loader.setResourcePath(base);
-  else if ('resourcePath' in loader) loader.resourcePath = base;
-  if (typeof loader.setPath === 'function' && base) loader.setPath(base);
+  if (base) loader.setPath(base); // FileLoader prepends this to `filename` below
+  if (base && typeof loader.setResourcePath === 'function') {
+    loader.setResourcePath(base); // explicit resource dir (TDSLoader, GLTFLoader)
+  } else if (base && 'resourcePath' in loader) {
+    loader.resourcePath = base;
+  }
 
   return new Promise((resolve, reject) => {
     loader.load(
-      url,
+      filename,
       (result) => resolve(normalize(result, filename)),
       onProgress,
       (err) => reject(formatLoadError(url, err)),

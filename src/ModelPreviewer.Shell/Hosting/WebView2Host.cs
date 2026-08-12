@@ -40,16 +40,14 @@ namespace ModelPreviewer.Shell.Hosting
         /// </summary>
         public async System.Threading.Tasks.Task InitializeAsync()
         {
-            // WebView2 needs a writable user-data folder; prevhost.exe's default
-            // location may not be writable, so use a per-app folder in LOCALAPPDATA.
-            webView.CreationProperties = new CoreWebView2CreationProperties
-            {
-                UserDataFolder = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "ModelPreviewer", "EBWebView"),
-            };
+            // WebView2 allows only ONE environment per user-data-folder per
+            // process. A preview handler is instantiated many times inside one
+            // prevhost.exe; if each instance created its own environment on the
+            // same folder, the second would fail with ERROR_BUSY (0x800700AA).
+            // So we create the environment once per process and reuse it.
+            var environment = await GetEnvironmentAsync();
 
-            await webView.EnsureCoreWebView2Async();
+            await webView.EnsureCoreWebView2Async(environment);
 
             // Web/ is copied next to the DLL at build time. Use the assembly
             // location (NOT AppDomain.BaseDirectory, which is the prevhost.exe
@@ -61,6 +59,27 @@ namespace ModelPreviewer.Shell.Hosting
             webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "viewer.app", webFolder,
                 Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+        }
+
+        // Process-wide shared WebView2 environment (one browser process for all
+        // preview-handler instances in this prevhost.exe).
+        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> s_environmentTask;
+        private static readonly object s_environmentLock = new object();
+
+        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> GetEnvironmentAsync()
+        {
+            lock (s_environmentLock)
+            {
+                if (s_environmentTask == null)
+                {
+                    var userDataFolder = System.IO.Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "ModelPreviewer", "EBWebView");
+                    s_environmentTask = Microsoft.Web.WebView2.Core.CoreWebView2Environment
+                        .CreateAsync(null, userDataFolder, null);
+                }
+                return s_environmentTask;
+            }
         }
 
         /// <summary>

@@ -34,27 +34,43 @@ namespace ModelPreviewer.Shell.Preview
             Controls.Add(statusLabel);
         }
 
+        /// <summary>Shows a message in the status label (used for errors).</summary>
+        public void ShowError(string message)
+        {
+            statusLabel.Text = message;
+            statusLabel.Visible = true;
+        }
+
         /// <summary>
         /// Initializes WebView2, maps the model folder, and navigates to the
         /// viewer. Fire-and-forget from DoPreview; updates statusLabel on outcome.
         /// </summary>
         public async void LoadModel(string filePath)
         {
+            PreviewLog.Info("LoadModel start: " + filePath);
             try
             {
                 var host = new Hosting.WebView2Host(webView);
+                PreviewLog.Info("InitializeAsync…");
                 await host.InitializeAsync();
+                PreviewLog.Info("InitializeAsync done.");
+
                 host.RegisterModelFolder(Path.GetDirectoryName(filePath) ?? string.Empty);
+                PreviewLog.Info("Model folder registered.");
+
                 statusLabel.Visible = false;
                 host.NavigatePreview(filePath);
+                PreviewLog.Info("Navigated to preview URL.");
             }
-            catch (WebView2RuntimeNotFoundException)
+            catch (WebView2RuntimeNotFoundException ex)
             {
+                PreviewLog.Error("LoadModel (no WebView2 runtime)", ex);
                 statusLabel.Text = "Не найден WebView2 Runtime. Установите его с aka.ms/webview2.";
                 statusLabel.Visible = true;
             }
             catch (Exception ex)
             {
+                PreviewLog.Error("LoadModel", ex);
                 statusLabel.Text = "Ошибка предпросмотра: " + ex.Message;
                 statusLabel.Visible = true;
             }

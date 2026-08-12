@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 using SharpShell.Attributes;
 using SharpShell.SharpPreviewHandler;
@@ -21,9 +22,22 @@ namespace ModelPreviewer.Shell.Preview
     {
         protected override PreviewHandlerControl DoPreview()
         {
-            var control = new ModelPreviewControl();
-            control.LoadModel(SelectedFilePath);
-            return control;
+            PreviewLog.Info("DoPreview start: " + SelectedFilePath);
+            try
+            {
+                var control = new ModelPreviewControl();
+                control.LoadModel(SelectedFilePath);
+                return control;
+            }
+            catch (Exception ex)
+            {
+                // If construction fails, show the error in-pane instead of letting
+                // Explorer render its generic "error in handler" message.
+                PreviewLog.Error("DoPreview", ex);
+                var err = new ModelPreviewControl();
+                err.ShowError("Ошибка инициализации: " + ex.Message);
+                return err;
+            }
         }
     }
 }

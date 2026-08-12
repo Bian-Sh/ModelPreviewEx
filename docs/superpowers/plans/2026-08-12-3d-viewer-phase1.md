@@ -1066,11 +1066,11 @@ Run:
 cd "D:/projects/3D Preview/src/ModelPreviewer.Viewer/public/test-models"
 curl -L -o slotted_disk.stl "https://raw.githubusercontent.com/mrdoob/three.js/r185/examples/models/stl/ascii/slotted_disk.stl"
 curl -L -o duck.glb        "https://raw.githubusercontent.com/mrdoob/three.js/r185/examples/models/gltf/duck.glb"
-curl -L -o nurbs.fbx       "https://raw.githubusercontent.com/mrdoob/three.js/r185/examples/models/fbx/nurbs.fbx"
+curl -L -o vCube.fbx       "https://raw.githubusercontent.com/mrdoob/three.js/r185/examples/models/fbx/vCube.fbx"
 curl -L -o portalgun.3ds   "https://raw.githubusercontent.com/mrdoob/three.js/r185/examples/models/3ds/portalgun/portalgun.3ds"
 ls -la
 ```
-Expected: five files listed (`cube.obj`, `slotted_disk.stl`, `duck.glb`, `nurbs.fbx`, `portalgun.3ds`) each with non-zero size. `nurbs.fbx` ≈ tens of KB; `duck.glb` ≈ 32 KB; `portalgun.3ds` ≈ 119 KB; `slotted_disk.stl` ≈ 80 KB.
+Expected: five files listed (`cube.obj`, `slotted_disk.stl`, `duck.glb`, `vCube.fbx`, `portalgun.3ds`) each with non-zero size. `vCube.fbx` ≈ 12 KB; `duck.glb` ≈ 32 KB; `portalgun.3ds` ≈ 119 KB; `slotted_disk.stl` ≈ 80 KB.
 
 > `portalgun.3ds` references textures in a sibling folder that we intentionally do not download; the loader will still parse the geometry (it will render untextured/grey). This is acceptable for a loader smoke test.
 
@@ -1098,7 +1098,7 @@ In a browser, open each URL and confirm the model renders and is orbitable (drag
 - `http://localhost:5173/?mode=interactive&model=/test-models/cube.obj`
 - `http://localhost:5173/?mode=interactive&model=/test-models/slotted_disk.stl`
 - `http://localhost:5173/?mode=interactive&model=/test-models/duck.glb`
-- `http://localhost:5173/?mode=interactive&model=/test-models/nurbs.fbx`
+- `http://localhost:5173/?mode=interactive&model=/test-models/vCube.fbx`
 - `http://localhost:5173/?mode=interactive&model=/test-models/portalgun.3ds`
 
 Expected: in each, a model appears, camera-framed, with the toolbar visible.

@@ -36,10 +36,19 @@ namespace ModelPreviewer.Shell.Thumbnails
             Controls.Add(webView);
         }
 
-        // WS_EX_NOACTIVATE: the form is created and runs its message pump for
-        // WebView2, but never becomes the foreground window — so generating a
-        // thumbnail doesn't steal focus from Explorer (which was making the
-        // Explorer window appear to minimize/flicker on file selection).
+        // WS_EX_NOACTIVATE + never shown: the form runs its WebView2 message pump
+        // but is never shown as a foreground window, so generating a thumbnail
+        // doesn't steal focus from Explorer (which made Explorer's window appear
+        // to minimize/flicker on file selection).
+        private bool _allowVisible = false;
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!_allowVisible) value = false;       // never show the form
+            if (!IsHandleCreated) CreateControl();    // but force the HWND so WebView2 can attach
+            base.SetVisibleCore(value);
+        }
+
         protected override CreateParams CreateParams
         {
             get

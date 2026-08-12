@@ -1,4 +1,4 @@
-# Manual test: 3D Model Preview (Phase 2a)
+# Manual test: 3D Model Preview (Phase 2a + 2b)
 
 ## One-time install (admin)
 
@@ -60,3 +60,23 @@ server (in `prevhost.exe`). It hosts a WebView2 control, maps two virtual hosts:
   WinForms control on the STA thread; if that fails in the console host, change
   `ModelPreviewer.Shell.Register` csproj `<OutputType>` to `WinExe` (same code,
   no console window) and rebuild.
+
+## Thumbnails (Phase 2b)
+
+After (re)registering + restarting Explorer:
+
+    src\ModelPreviewer.Shell.Register\bin\Debug\ModelPreviewer.Shell.Register.exe unregister
+    src\ModelPreviewer.Shell.Register\bin\Debug\ModelPreviewer.Shell.Register.exe register
+    taskkill /f /im explorer.exe ; start explorer.exe
+
+Open a folder with 3D models, set view to **Large/Extra-large icons**, and check:
+
+- [ ] `.glb`  — icon is the rendered model on a transparent background
+- [ ] `.obj`, `.stl`, `.fbx`, `.3ds` — icon is the rendered model
+- [ ] `.gltf` (self-contained) — renders; `.gltf` with external textures — geometry only
+- [ ] First generation is slow (~1 s/icon); subsequent views come from the Windows thumbnail cache
+- [ ] If a model is too big/slow, icon falls back to the default type icon (5 s timeout)
+
+### If icons have a black/opaque background (alpha lost)
+
+The premultiplied-Argb + `GetHbitmap` path didn't preserve alpha on this Windows build. Switch to a 32bpp premultiplied DIB section: implement `IThumbnailProvider.GetThumbnail` directly on the provider (return an HBITMAP from `CreateDIBSection` with premultiplied pixels and `WTSAT_ARGB`), bypassing `SharpThumbnailHandler.GetThumbnailImage`. The `ArgbBitmap` premultiply logic is reused.

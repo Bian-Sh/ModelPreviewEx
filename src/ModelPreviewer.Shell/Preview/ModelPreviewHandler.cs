@@ -12,7 +12,11 @@ namespace ModelPreviewer.Shell.Preview
     /// </summary>
     [ComVisible(true)]
     [Guid("8F3B7E2A-1C4D-4E5F-9A6B-7C8D9E0F1A2B")]
-    [PreviewHandler]
+    // WebView2 needs to spawn its browser process and write to a user-data
+    // folder; that fails under the low-integrity surrogate that preview handlers
+    // run in by default, so disable low-IL isolation (standard for web-based
+    // preview handlers).
+    [PreviewHandler(DisableLowILProcessIsolation = true)]
     [DisplayName("3D Model Preview")]
 #pragma warning disable CS0618 // FileExtension is deprecated but is the reliable way to attach a preview handler directly to these (often classless) extensions.
     [COMServerAssociation(AssociationType.FileExtension,

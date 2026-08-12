@@ -36,3 +36,4 @@ dist/
 # ----- installer build output -----
 installer/bin/
 installer/WebFiles.wxs
+installer/assets/

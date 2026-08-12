@@ -4,7 +4,7 @@
       Name="3D Model Preview"
       Manufacturer="ModelPreviewer"
       Language="1033"
-      Version="0.1.1.0"
+      Version="0.1.2.0"
       UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />
@@ -15,6 +15,17 @@
       <ComponentGroupRef Id="ProductComponents" />
       <ComponentGroupRef Id="WebFiles" />
     </Feature>
+
+    <!-- Detect the WebView2 Runtime via its EdgeUpdate client key. -->
+    <Property Id="WV2RUNTIME" Secure="yes">
+      <RegistrySearch Id="Wv2RuntimeSearch" Root="HKLM"
+          Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          Name="pv" Type="raw" />
+    </Property>
+
+    <!-- If the runtime is missing, silently install it (best-effort; needs internet). -->
+    <CustomAction Id="CA_InstallWebView2" FileRef="WebView2Bootstrapper"
+        ExeCommand="/silent /install" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- Register/unregister the shell servers via the existing tool. -->
     <CustomAction Id="CA_Register"
@@ -31,7 +42,8 @@
         Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="CA_Register" After="InstallFiles" Condition="NOT Installed AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CA_InstallWebView2" After="InstallFiles" Condition="NOT WV2RUNTIME" />
+      <Custom Action="CA_Register" After="CA_InstallWebView2" Condition="NOT Installed AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CA_Unregister" Before="RemoveFiles" Condition='REMOVE="ALL"' />
     </InstallExecuteSequence>
   </Package>
@@ -57,6 +69,8 @@
         <File Id="Wv2CoreDll"     Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\x64\Release\Microsoft.Web.WebView2.Core.dll" />
         <File Id="Wv2WinFormsDll" Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\x64\Release\Microsoft.Web.WebView2.WinForms.dll" />
         <File Id="Wv2LoaderDll"   Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\x64\Release\WebView2Loader.dll" />
+        <!-- Microsoft WebView2 Evergreen bootstrapper; run by CA_InstallWebView2 if the runtime is missing. -->
+        <File Id="WebView2Bootstrapper" Source="$(sys.SOURCEFILEDIR)assets\MicrosoftEdgeWebview2Setup.exe" />
       </Component>
     </ComponentGroup>
   </Fragment>

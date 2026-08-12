@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."
 
-Write-Host "==> 1/4 viewer bundle"
+Write-Host "==> 1/5 viewer bundle"
 Push-Location "$root/src/ModelPreviewer.Viewer"
 try {
     npm run build
@@ -13,7 +13,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "copy-to-shell failed" }
 } finally { Pop-Location }
 
-Write-Host "==> 2/4 shell (Release, x64)"
+Write-Host "==> 2/5 shell (Release, x64)"
 # Build the Register project directly with -p:Platform=x64 so the output is
 # deterministically bin/x64/Release (the .wxs Source paths expect it). The
 # solution has no Release|x64 config, and building it without a platform lands
@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw "shell build failed" }
 $srcBin    = "$root/src/ModelPreviewer.Shell.Register/bin/x64/Release"
 $webFolder = "$srcBin/Web"
 
-Write-Host "==> 3/4 generate WebFiles.wxs (Web/ bundle, excluding test-models)"
+Write-Host "==> 3/5 generate WebFiles.wxs (Web/ bundle, excluding test-models)"
 function Gen-WebFiles($folder, $outFile) {
     $files = Get-ChildItem -LiteralPath $folder -Recurse -File |
         Where-Object { $_.FullName -notmatch '[\\/]test-models[\\/]' }
@@ -69,7 +69,14 @@ function Gen-WebFiles($folder, $outFile) {
 Gen-WebFiles $webFolder "$PSScriptRoot/WebFiles.wxs"
 Write-Host "    generated $((Get-ChildItem $webFolder -Recurse -File | Where-Object { $_.FullName -notmatch 'test-models' }).Count) web file entries"
 
-Write-Host "==> 4/4 build MSI"
+Write-Host "==> 4/5 ensure WebView2 Evergreen bootstrapper (cached)"
+$bootstrapper = "$PSScriptRoot/assets/MicrosoftEdgeWebview2Setup.exe"
+if (-not (Test-Path $bootstrapper)) {
+    New-Item -ItemType Directory -Force -Path "$PSScriptRoot/assets" | Out-Null
+    Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124703" -OutFile $bootstrapper
+}
+
+Write-Host "==> 5/5 build MSI"
 New-Item -ItemType Directory -Force -Path "$PSScriptRoot/bin" | Out-Null
 wix build "$PSScriptRoot/ModelPreviewer.wxs" "$PSScriptRoot/WebFiles.wxs" -o "$PSScriptRoot/bin/ModelPreviewer.msi" -arch x64
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }

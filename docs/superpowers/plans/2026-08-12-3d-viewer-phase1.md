@@ -122,6 +122,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.js'],
+    globals: true,
   },
 });
 ```
@@ -217,6 +218,7 @@ const MIN_SIZE = 16;
 const MAX_SIZE = 1024;
 
 function clampInt(value, min, max, fallback) {
+  if (value === null || value === undefined || value === '') return fallback;
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));

@@ -80,3 +80,28 @@ Open a folder with 3D models, set view to **Large/Extra-large icons**, and check
 ### If icons have a black/opaque background (alpha lost)
 
 The premultiplied-Argb + `GetHbitmap` path didn't preserve alpha on this Windows build. Switch to a 32bpp premultiplied DIB section: implement `IThumbnailProvider.GetThumbnail` directly on the provider (return an HBITMAP from `CreateDIBSection` with premultiplied pixels and `WTSAT_ARGB`), bypassing `SharpThumbnailHandler.GetThumbnailImage`. The `ArgbBitmap` premultiply logic is reused.
+
+## Installer (Phase 3)
+
+Build the MSI from the repo root:
+
+    powershell -ExecutionPolicy Bypass -File installer/build.ps1
+    # -> installer/bin/ModelPreviewer.msi
+
+**Install (admin):** double-click `installer/bin/ModelPreviewer.msi` (UAC -> yes), or:
+    msiexec /i installer\bin\ModelPreviewer.msi /l*v install.log
+
+Then restart Explorer so it reloads the shell extension:
+    taskkill /f /im explorer.exe ; start explorer.exe
+
+After install, the preview pane + thumbnails work **without** running `Register.exe`
+manually — the installer's custom action registered all 7 COM servers.
+
+**Uninstall:**
+    msiexec /x installer\bin\ModelPreviewer.msi
+
+Verify uninstall removed `C:\Program Files\ModelPreviewer\` and the COM CLSID keys
+(`reg query "HKCR\CLSID\{8F3B7E2A-1C4D-4E5F-9A6B-7C8D9E0F1A2B}"` -> not found).
+
+**Upgrade:** build a newer MSI (bump `<Package Version>`), install over the old one —
+the major-upgrade unregisters the old version, installs + registers the new.

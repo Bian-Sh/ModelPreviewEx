@@ -56,11 +56,26 @@ function showError(container, message) {
 // frame (thumbnail mode) or runs an interactive loop with a toolbar.
 export async function startViewer({ canvas, container, params }) {
   window.__viewerStatus = 'viewer-starting';
-  const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  const isThumbnail = params.mode === 'thumbnail';
+  const renderer = new WebGLRenderer({
+    canvas, antialias: true, preserveDrawingBuffer: true, alpha: isThumbnail,
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
   const scene = new Scene();
-  scene.background = new Color(0x222222);
+  if (isThumbnail)
+  {
+    // Transparent background so the captured PNG keeps alpha=0 around the model.
+    renderer.setClearColor(0x000000, 0);
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    const app = document.getElementById('app');
+    if (app) app.style.background = 'transparent';
+  }
+  else
+  {
+    scene.background = new Color(0x222222);
+  }
 
   const camera = new PerspectiveCamera(45, 1, 0.01, 5000);
 

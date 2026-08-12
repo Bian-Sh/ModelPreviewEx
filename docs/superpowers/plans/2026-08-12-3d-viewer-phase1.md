@@ -1231,6 +1231,34 @@ git commit -m "docs(viewer): README"
 
 ---
 
+## Implementation notes (deviations discovered during execution)
+
+These were found while executing the plan and applied to both the code and this plan to keep them in sync:
+
+1. **Vitest globals (Task 1):** `vitest.config.js` must set `test.globals: true`, because the test files use `test(...)`/`expect(...)` as globals. Added.
+2. **`clampInt` null/empty fallback (Task 2):** `Number(null) === 0` and `Number('') === 0`, so a missing `size` clamped to the minimum (16) instead of the default (256). Added an explicit null/undefined/empty-string → fallback check.
+3. **DRACO support for glTF (Tasks 6 & 10):** The canonical glTF smoke model (`duck.glb`) uses KHR_draco_mesh_compression. A viewer without DRACO support silently fails on a large share of real `.glb` files, which is dishonest "glTF support". Therefore DRACO is now supported:
+   - The DRACO decoder files (`draco_decoder.js`, `draco_decoder.wasm`, `draco_wasm_wrapper.js`) are vendored locally under `public/draco/` (offline, per spec) from `node_modules/three/examples/jsm/libs/draco/`.
+   - `src/model-loader.js` attaches a shared `DRACOLoader` (decoder path `/draco/`) to every `GLTFLoader`.
+   - **Phase 2 note:** the WebView2 host must make the decoder reachable at `/draco/` (virtual host mapping or a folder co-located with the viewer bundle), since `/draco/` is absolute and won't resolve over `file://` without a host.
+   - Headless (Node) verification cannot exercise DRACO (it needs browser `fetch` + worker), so DRACO glb and the DOM-dependent `.3ds` path are verified only in a browser.
+
+### Verification status (automated, no browser)
+
+- `npm test`: **24/24 unit tests pass** (params 5, loader-registry 5, camera-framing 3, render-modes 7, model-loader 4).
+- `npm run build`: **succeeds** (27 modules → ~707 KB / 183 KB gzip bundle).
+- Headless loader parse (throwaway script): `cube.obj`, `slotted_disk.stl`, `nurbs.fbx` parse cleanly. `duck.glb` (DRACO) and `portalgun.3ds` (DOM-dependent) require a browser.
+- Dev server (`vite`) serves `200` for the viewer page, all 5 model files, `/draco/draco_decoder.wasm`, and the transformed `src/main.js`.
+
+### Verification status (requires a browser — manual)
+
+Still pending a human run with `npm run dev`:
+- Each of the 5 formats renders & is orbitable in `interactive` mode.
+- `thumbnail` mode renders one frame and posts `thumbnail-ready` (visible in DevTools console).
+- Render-mode buttons + lighting toggle work.
+
+---
+
 ## Phase 1 completion checklist
 
 - [ ] `npm test` passes (params, loader-registry, camera-framing, render-modes, model-loader — 24 tests total).

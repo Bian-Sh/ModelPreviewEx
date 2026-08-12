@@ -1,4 +1,6 @@
 import { Mesh, MeshStandardMaterial } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { getLoaderForFile, getExtension } from './loader-registry.js';
 
 function defaultMaterial() {
@@ -25,13 +27,32 @@ export function normalize(loaderResult, filename) {
   }
 }
 
+// DRACO decoder is vendored locally (offline) under <root>/draco/.
+// In dev (vite) it is served from /draco/. Phase 2's WebView2 host must make
+// the decoder reachable at this path (virtual host mapping or a co-located folder).
+const DRACO_DECODER_PATH = '/draco/';
+let sharedDraco = null;
+function getDracoLoader() {
+  if (!sharedDraco) {
+    sharedDraco = new DRACOLoader();
+    sharedDraco.setDecoderPath(DRACO_DECODER_PATH);
+  }
+  return sharedDraco;
+}
+
 // Loads a model from a URL using the registry-selected loader.
 // `base` (the model's directory) is passed to the loader so relative texture
-// paths (glTF / FBX / 3DS) resolve next to the model.
+// paths (glTF / FBX / 3DS) resolve next to the model. For glTF, DRACO-compressed
+// meshes are decoded using a locally-vendored decoder.
 export async function loadModel(url, { onProgress } = {}) {
   const filename = decodeURIComponent(url.split('/').pop().split('?')[0]);
   const Loader = getLoaderForFile(filename);
   const loader = new Loader();
+
+  if (loader instanceof GLTFLoader) {
+    loader.setDRACOLoader(getDracoLoader());
+  }
+
   const base = url.includes('/') ? url.slice(0, url.lastIndexOf('/') + 1) : '';
   if (typeof loader.setResourcePath === 'function') loader.setResourcePath(base);
   else if ('resourcePath' in loader) loader.resourcePath = base;

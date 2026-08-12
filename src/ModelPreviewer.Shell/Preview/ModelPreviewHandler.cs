@@ -11,6 +11,7 @@ namespace ModelPreviewer.Shell.Preview
     /// </summary>
     [ComVisible(true)]
     [Guid("8F3B7E2A-1C4D-4E5F-9A6B-7C8D9E0F1A2B")]
+    [PreviewHandler]
     [DisplayName("3D Model Preview")]
 #pragma warning disable CS0618 // FileExtension is deprecated but is the reliable way to attach a preview handler directly to these (often classless) extensions.
     [COMServerAssociation(AssociationType.FileExtension,

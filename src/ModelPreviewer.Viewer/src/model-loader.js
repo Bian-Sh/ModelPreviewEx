@@ -40,6 +40,22 @@ function getDracoLoader() {
   return sharedDraco;
 }
 
+// Translates opaque loader failures into actionable messages. Most importantly,
+// when a model URL returns HTML (a 404, an SPA fallback, or a CORS block) the
+// loader receives the HTML and tries to parse it, producing a confusing
+// "Unexpected token '<'... is not valid JSON" error. Detect that signature and
+// explain what actually happened.
+export function formatLoadError(url, err) {
+  const msg = (err && err.message) ? err.message : String(err);
+  if (/is not valid JSON|Unexpected token|<!doctype|<html/i.test(msg)) {
+    return new Error(
+      `Файл модели не найден или недоступен по пути «${url}» ` +
+      `(сервер вернул HTML вместо данных модели).`,
+    );
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
+
 // Loads a model from a URL using the registry-selected loader.
 // `base` (the model's directory) is passed to the loader so relative texture
 // paths (glTF / FBX / 3DS) resolve next to the model. For glTF, DRACO-compressed
@@ -63,7 +79,7 @@ export async function loadModel(url, { onProgress } = {}) {
       url,
       (result) => resolve(normalize(result, filename)),
       onProgress,
-      (err) => reject(err instanceof Error ? err : new Error(String(err))),
+      (err) => reject(formatLoadError(url, err)),
     );
   });
 }

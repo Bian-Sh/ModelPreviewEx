@@ -770,3 +770,22 @@ git commit -m "docs(shell): manual test checklist for preview handler"
 
 - **WebView2 inside `prevhost.exe`:** WebView2 needs a thread with a message pump. SharpShell's preview host thread is STA with a pump, so this is expected to work, but it is the real unknown — confirmed only by the manual Explorer test.
 - **`new ModelPreviewHandler()` in the register tool:** constructs a WinForms host control handle on the STA thread. If handle creation fails in the console host, fall back to making the register tool `OutputType=WinExe` (same code, just no console window).
+
+---
+
+## Integration notes (post-implementation)
+
+Phase 2a was built per the tasks above, then **validated in a live Explorer** — which surfaced six issues the plan/spec didn't anticipate. Each was fixed and committed:
+
+1. **`[PreviewHandler]` attribute is required.** Without it, `PreviewHandlerRegistrar.Register` throws *after* `InstallServer` already wrote the COM class + extension associations, so the handler never entered the approved `PreviewHandlers` list and Explorer wouldn't invoke it. Fix: `[PreviewHandler(...)]` on the class.
+2. **`DisableLowILProcessIsolation = true`.** Preview handlers default to a low-integrity surrogate; WebView2 cannot launch its browser process or write its user-data folder there (white/empty preview, and the diagnostic log was silently unwritable). Fix: `[PreviewHandler(DisableLowILProcessIsolation = true)]` (re-registration required — it's a registry value).
+3. **Machine-wide registration only, admin required.** SharpShell's `RegistrationType` has only `OS32Bit`/`OS64Bit` (no per-user); `PreviewHandlerRegistrar` writes to HKLM. The spec's "per-user, no admin" claim was wrong and is superseded.
+4. **Web/ viewer bundle must be next to the registered DLL.** The register tool registers the Shell DLL from *its own* output folder (that's the CodeBase), so `CopyViewerBundle` was added to the Register project too — otherwise the runtime `Web/` lookup misses the viewer.
+5. **One shared WebView2 environment per process.** Preview handlers are instantiated many times in one `prevhost.exe`; each creating its own environment on the same user-data folder failed with `ERROR_BUSY (0x800700AA)`. Fix: process-wide static environment, reused.
+6. **`--disable-gpu` (the decisive one).** In the Explorer preview-pane surrogate the page rendered internally (model loaded, frames drawn) but the surface stayed **white** and `requestAnimationFrame` was starved (~5 frames / 3 s) — GPU compositing fails in that host. Fix: `CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-gpu" }`. (The file-open common dialog worked *without* this — only the Explorer pane needed it.)
+
+Other findings: large FBX/GLB models were clipped by the camera's fixed `far` plane → adaptive `near/far` from the model bounding box (Phase 1 viewer). Test models downloaded via curl carry Mark-of-the-Web and Windows blocks previewing them — `Unblock-File` first.
+
+### Diagnostic scaffolding left in place (harmless, useful)
+
+`PreviewLog` writes to `%LOCALAPPDATA%\ModelPreviewer\preview.log`; the viewer exposes `window.__viewerStatus` / `window.__frames`; the shell probes page state via `ExecuteScriptAsync` after navigation. These can be trimmed in a future cleanup but do not affect functionality.

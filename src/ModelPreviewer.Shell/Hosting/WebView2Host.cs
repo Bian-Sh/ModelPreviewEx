@@ -108,5 +108,27 @@ namespace ModelPreviewer.Shell.Hosting
         {
             webView.CoreWebView2.Navigate(BuildPreviewUrl(filePath));
         }
+
+        /// <summary>Builds the viewer thumbnail URL for a model file + size. Pure.</summary>
+        public static string BuildThumbnailUrl(string filePath, int size)
+        {
+            var fileName = System.IO.Path.GetFileName(filePath);
+            var modelUrl = ModelOrigin + "/" + Uri.EscapeDataString(fileName);
+            return ViewerOrigin + "/index.html?mode=thumbnail&model="
+                + Uri.EscapeDataString(modelUrl) + "&size=" + size;
+        }
+
+        /// <summary>Navigates the viewer to the thumbnail URL for the given model + size.</summary>
+        public void NavigateThumbnail(string filePath, int size)
+        {
+            webView.CoreWebView2.Navigate(BuildThumbnailUrl(filePath, size));
+        }
+
+        /// <summary>Captures the current WebView2 frame as a PNG into the target stream.</summary>
+        public async System.Threading.Tasks.Task CapturePngAsync(System.IO.Stream target)
+        {
+            await webView.CoreWebView2.CapturePreviewAsync(
+                Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, target);
+        }
     }
 }

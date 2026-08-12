@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="3D Model Preview"
+      Manufacturer="ModelPreviewer"
+      Language="1033"
+      Version="0.1.0.0"
+      UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />
+
+    <Media Id="1" Cabinet="modelpreviewer.cab" EmbedCab="yes" />
+
+    <Feature Id="ProductFeature" Title="3D Model Preview" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="WebFiles" />
+    </Feature>
+
+    <!-- Register/unregister the shell servers via the existing tool. -->
+    <CustomAction Id="CA_Register"
+        FileRef="RegisterExe"
+        ExeCommand="register"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <CustomAction Id="CA_Unregister"
+        FileRef="RegisterExe"
+        ExeCommand="unregister"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CA_Register" After="InstallFiles">
+        NOT Installed AND NOT UPGRADINGPRODUCTCODE
+      </Custom>
+      <Custom Action="CA_Unregister" Before="RemoveFiles">
+        REMOVE=&quot;ALL&quot;
+      </Custom>
+    </InstallExecuteSequence>
+  </Package>
+
+  <!-- Install folder: Program Files\ModelPreviewer\ -->
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ModelPreviewer">
+        <!-- WEBDIR is the harvest root for the Web/ viewer bundle. -->
+        <Directory Id="WEBDIR" Name="Web" />
+      </Directory>
+    </StandardDirectory>
+  </Fragment>
+
+  <!-- Main files (DLL, Register.exe, dependencies). Web/ files come from WebFiles.wxs. -->
+  <Fragment>
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainComp" Guid="D1E2F3A4-B5C6-4D7E-8F9A-0B1C2D3E4F50">
+        <File Id="ShellDll"        Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell\bin\Release\ModelPreviewer.Shell.dll" />
+        <File Id="RegisterExe"     Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\Release\ModelPreviewer.Shell.Register.exe" />
+        <File Id="RegisterManifest" Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\Release\ModelPreviewer.Shell.Register.exe.manifest" />
+        <File Id="SharpShellDll"   Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell\bin\Release\SharpShell.dll" />
+        <File Id="Wv2CoreDll"      Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell\bin\Release\Microsoft.Web.WebView2.Core.dll" />
+        <File Id="Wv2WinFormsDll"  Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell\bin\Release\Microsoft.Web.WebView2.WinForms.dll" />
+        <File Id="Wv2LoaderDll"    Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell\bin\Release\WebView2Loader.dll" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

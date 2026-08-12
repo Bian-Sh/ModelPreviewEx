@@ -55,6 +55,14 @@ namespace ModelPreviewer.Shell.Preview
                 await host.InitializeAsync();
                 PreviewLog.Info("InitializeAsync done.");
 
+                // Capture JS-side diagnostics: navigation result and messages
+                // posted by the viewer (model size / camera distance / load errors).
+                webView.CoreWebView2.NavigationCompleted += (s, e) =>
+                    PreviewLog.Info($"NavigationCompleted: success={e.IsSuccess} httpStatus={e.HttpStatusCode}"
+                        + (e.IsSuccess ? string.Empty : " webError=" + e.WebErrorStatus));
+                webView.CoreWebView2.WebMessageReceived += (s, e) =>
+                    PreviewLog.Info("JS message: " + e.TryGetWebMessageAsString());
+
                 host.RegisterModelFolder(Path.GetDirectoryName(filePath) ?? string.Empty);
                 PreviewLog.Info("Model folder registered.");
 

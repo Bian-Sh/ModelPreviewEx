@@ -1,5 +1,5 @@
 import {
-  WebGLRenderer, Scene, PerspectiveCamera, Color, Box3,
+  WebGLRenderer, Scene, PerspectiveCamera, Color, Box3, Vector3,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeFraming } from './camera-framing.js';
@@ -7,6 +7,27 @@ import { applyRenderMode } from './render-modes.js';
 import { setupLighting } from './lighting.js';
 import { loadModel } from './model-loader.js';
 import { signalThumbnailReady } from './thumbnail.js';
+
+// Reports viewer events to the WebView2 host (chrome.webview), when running
+// inside the shell. No-op in a plain browser. Used for diagnostics: the host
+// logs model size / camera distance / load errors.
+function reportToHost(type, data) {
+  try {
+    if (typeof window !== 'undefined' && window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ source: 'model-previewer', type, ...data });
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function countVertices(root) {
+  let v = 0;
+  root.traverse((o) => {
+    if (o.isMesh && o.geometry && o.geometry.attributes && o.geometry.attributes.position) {
+      v += o.geometry.attributes.position.count;
+    }
+  });
+  return v;
+}
 
 function buildToolbar(container, { onRenderMode, onToggleLight }) {
   const toolbar = container.querySelector('#toolbar');
@@ -71,14 +92,29 @@ export async function startViewer({ canvas, container, params }) {
       modelRoot = await loadModel(params.model);
       scene.add(modelRoot);
       const box = new Box3().setFromObject(modelRoot);
+      const boxSize = new Vector3();
+      box.getSize(boxSize);
       const frame = computeFraming(box, { fovDegrees: camera.fov, aspect: camera.aspect });
+      // Adaptive near/far so any model scale fits the depth frustum. A fixed far
+      // plane (e.g. 5000) clips large models and makes them invisible.
+      camera.near = Math.max(frame.distance / 1000, 1e-4);
+      camera.far = frame.distance * 100;
       camera.position.copy(frame.position);
       controls.target.copy(frame.target);
       camera.lookAt(frame.target);
+      camera.updateProjectionMatrix();
       controls.update();
+      reportToHost('loaded', {
+        size: [boxSize.x, boxSize.y, boxSize.z],
+        distance: frame.distance,
+        vertices: countVertices(modelRoot),
+      });
     } catch (err) {
       showError(container, `Не удалось загрузить модель: ${err.message || err}`);
+      reportToHost('error', { message: String(err.message || err) });
     }
+  } else {
+    reportToHost('info', { message: 'no model param' });
   }
 
   if (params.mode === 'thumbnail') {

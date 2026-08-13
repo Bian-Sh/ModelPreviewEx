@@ -1,14 +1,12 @@
 # 3D Model Preview — Windows Explorer Extension
 
-A Windows shell extension that adds **interactive 3D model preview** and **thumbnail generation** to File Explorer for OBJ, STL, glTF/GLB (incl. DRACO-compressed), FBX, and 3DS files.
+A Windows shell extension that adds **interactive 3D model preview** and **thumbnail generation** to File Explorer for OBJ, STL, glTF/GLB (incl. DRACO and Meshopt compression, skeletal animation playback), FBX, and 3DS files.
 
 Select a `.glb` in Explorer → see the model rendered in the Preview Pane, rotatable with the mouse. Switch to Large Icons view → each file shows a real 3D thumbnail instead of a generic icon.
 
 ---
 
 ## How it works
-
-The extension has three layers, built across four phases:
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -35,19 +33,30 @@ The extension has three layers, built across four phases:
 └──────────────────────────────────────────────────────────┘
 ```
 
-**Key design choices** (hard-won through integration debugging):
+The extension uses two virtual hosts in WebView2:
+- **`https://viewer.app`** — maps to the viewer bundle (`Web/` folder, shipped with the DLL).
+- **`https://model.local`** — maps to the selected file's parent folder, so the model loads via standard HTTP fetch and external textures resolve relative to the file.
 
-| Decision | Why |
-|---|---|
-| WebView2 + Three.js (not native OpenGL) | Broad format support via Three.js loaders; interactive 3D for free; one renderer for both thumbnail and preview modes. |
-| `.NET Framework 4.8` (not .NET 8) | Runtime is preinstalled on all modern Windows; no need to load .NET 8 into `explorer.exe`/`prevhost.exe`. |
-| `DisableLowILProcessIsolation` | Preview handlers default to a low-integrity surrogate where WebView2 cannot launch its browser process. |
-| `--disable-gpu` | In the shell surrogates, GPU compositing fails silently (white screen, starved rAF). Software compositing fixes both. |
-| Per-use WebView2 environment | WebView2 environments are thread-affined and one-per-folder-per-process. A unique temp folder per use avoids both cross-thread and `ERROR_BUSY` issues. |
-| Offscreen `WS_EX_NOACTIVATE` + hidden form | Thumbnail generation uses an offscreen WebView2 form that never steals focus from Explorer. |
-| Transparent thumbnails (32bpp ARGB) | Thumbnails are rendered with `alpha:true` WebGL clear + transparent body CSS, captured as PNG, premultiplied to ARGB. |
-| 6 per-extension thumbnail providers | SharpShell's stream-based `SharpThumbnailHandler` has no file path/extension, so one provider per extension (`.glb`, `.gltf`, `.obj`, `.stl`, `.fbx`, `.3ds`) hardcodes its format. |
-| WiX v4 (not v7) | WiX v7 requires accepting the OSMF (paid) EULA; v4 is MIT-licensed and fully free. |
+### Preview Pane (`IPreviewHandler`)
+
+When a model file is selected, Explorer instantiates `ModelPreviewHandler` (a SharpShell `SharpPreviewHandler`) in the `prevhost.exe` surrogate. It creates a WebView2 control, maps the two virtual hosts, and navigates the viewer to:
+
+```
+https://viewer.app/index.html?mode=interactive&model=https://model.local/<file>
+```
+
+The viewer loads the model, frames the camera to the bounding box, and starts an interactive render loop with OrbitControls.
+
+### Thumbnails (`IThumbnailProvider`)
+
+When Explorer needs an icon for a model file (Large Icons view), it instantiates a `SharpThumbnailHandler` subclass (one per extension) in `dllhost.exe`. The handler:
+1. Writes the file stream to a temp file.
+2. Spins up a dedicated STA thread with a hidden, non-activating WinForms form hosting an offscreen WebView2.
+3. Navigates the viewer in thumbnail mode, polls `window.__viewerStatus` until the model is loaded.
+4. Calls `CapturePreview` → PNG stream → premultiplied ARGB bitmap → returned to SharpShell → HBITMAP.
+5. Hard timeout of 5 seconds — if exceeded, Explorer shows the default file-type icon.
+
+Windows caches thumbnails in `thumbcache.db`, so generation is one-time per file.
 
 ---
 
@@ -61,14 +70,12 @@ The extension has three layers, built across four phases:
 
 ### From a pre-built MSI
 
-1. Double-click `ModelPreviewer.msi` (or `msiexec /i ModelPreviewer.msi`).
+1. Double-click `ModelPreviewer.msi` (or run `msiexec /i ModelPreviewer.msi`).
 2. Accept the UAC prompt.
-3. Restart Explorer (log off/on, or `taskkill /f /im explorer.exe && start explorer.exe`).
-4. Open a folder with 3D models, enable the Preview Pane (View → Preview Pane), and select a model.
+3. Restart Explorer (`taskkill /f /im explorer.exe && start explorer.exe`, or log off/on).
+4. Open a folder with 3D models, enable the Preview Pane, select a model.
 
-**To uninstall:** `msiexec /x ModelPreviewer.msi` or Settings → Apps → 3D Model Preview → Uninstall.
-
-> **Code signing:** the MSI is currently **unsigned**. Windows SmartScreen will show "Unknown publisher" when downloading from the internet. For public/enterprise distribution, sign the MSI + DLL with an Authenticode certificate (see [Extension Points](#extension-points--future-work)).
+**Uninstall:** `msiexec /x ModelPreviewer.msi` or Settings → Apps.
 
 ---
 
@@ -76,12 +83,12 @@ The extension has three layers, built across four phases:
 
 ### Prerequisites
 
-| Tool | Version | Install |
+| Tool | Version | Notes |
 |---|---|---|
-| Node.js | 20+ | [nodejs.org](https://nodejs.org) |
-| .NET SDK | 9.0+ (for building; targets net48) | [dotnet.microsoft.com](https://dotnet.microsoft.com) |
-| VS 2022 / MSBuild | Community+ (for net48 targeting pack + WinForms) | [visualstudio.com](https://visualstudio.microsoft.com) |
-| WiX Toolset v4 | `dotnet tool install -g wix --version 4.0.4` | (v7 has OSMF licensing — avoid) |
+| Node.js | 20+ | |
+| .NET SDK | 9.0+ | builds .NET Framework 4.8 targets (needs targeting pack from VS) |
+| Visual Studio 2022 | Community+ | provides MSBuild, net48 targeting pack, WinForms |
+| WiX Toolset v4 | `dotnet tool install -g wix --version 4.0.4` | v7 has OSMF licensing — avoid |
 
 ### Build the MSI
 
@@ -94,100 +101,76 @@ powershell -ExecutionPolicy Bypass -File installer/build.ps1
 
 `build.ps1` runs the full pipeline:
 1. Builds the three.js viewer bundle (`npm run build` → `dist/`).
-2. Stages it into `ModelPreviewer.Shell/Web/` (`copy-to-shell.js`).
+2. Stages it into `ModelPreviewer.Shell/Web/`.
 3. Compiles the .NET solution (`dotnet build -c Release -p:Platform=x64`).
-4. Generates WiX file components for the Web/ folder (PowerShell folder walker, excludes `test-models/`).
-5. Downloads the WebView2 Evergreen bootstrapper (cached in `installer/assets/`).
-6. Builds the MSI (`wix build`).
+4. Generates WiX file components for the Web/ folder.
+5. Downloads the WebView2 Evergreen bootstrapper (cached).
+6. Builds the MSI.
 
-### Dev registration (fast iteration — no MSI rebuild per change)
+### Dev registration (fast iteration)
 
-For development, register the Debug build directly:
+For development, register the Debug build directly (no MSI rebuild per change):
 
 ```powershell
-# Kill shell surrogates so they release the DLL
 taskkill /f /im explorer.exe
 taskkill /f /im prevhost.exe
 taskkill /f /im dllhost.exe
-
-# Build
 dotnet build src/ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj -c Debug
-
-# Register (admin)
 .\src\ModelPreviewer.Shell.Register\bin\Debug\ModelPreviewer.Shell.Register.exe register
-
-# Restart Explorer
 start explorer.exe
 ```
 
-To unregister: `ModelPreviewer.Shell.Register.exe unregister`.
+Unregister: `ModelPreviewer.Shell.Register.exe unregister`.
 
-### Rebuild + redeploy MSI in one command
+### Rebuild + reinstall MSI in one command
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File installer/redeploy.ps1
 ```
 
-This script: builds the MSI → stops Explorer + surrogates → uninstalls old → installs new → verifies deployed DLL timestamp → restarts Explorer. Run as administrator.
+This stops Explorer, uninstalls the old version, installs the new MSI, restarts Explorer.
 
 ---
 
 ## Project structure
 
 ```
-3D Preview/
+3D-Preview/
 ├── src/
-│   ├── ModelPreviewer.slnx              # .NET solution (WiX v4 format)
-│   ├── ModelPreviewer.Viewer/           # three.js viewer (Phase 1)
+│   ├── ModelPreviewer.slnx              # .NET solution
+│   ├── ModelPreviewer.Viewer/           # three.js viewer
 │   │   ├── src/
 │   │   │   ├── main.js                  # entry point
-│   │   │   ├── interactive-viewer.js    # scene, OrbitControls, toolbar, capture
-│   │   │   ├── params.js                # URL param parsing         [tested]
-│   │   │   ├── loader-registry.js       # extension → loader map     [tested]
-│   │   │   ├── camera-framing.js        # bounding box → camera      [tested]
-│   │   │   ├── render-modes.js          # textured/solid/wireframe/normals [tested]
-│   │   │   ├── model-loader.js          # loadModel + DRACO wiring   [tested]
+│   │   │   ├── interactive-viewer.js    # scene, OrbitControls, animation, toolbar
+│   │   │   ├── params.js                # URL param parsing
+│   │   │   ├── loader-registry.js       # extension → Three.js loader map
+│   │   │   ├── camera-framing.js        # bounding box → camera
+│   │   │   ├── render-modes.js          # textured/solid/wireframe/normals
+│   │   │   ├── model-loader.js          # loadModel + DRACO + Meshopt
 │   │   │   ├── lighting.js              # 3-point light + environment
-│   │   │   ├── thumbnail.js             # thumbnail-ready signal
-│   │   │   └── styles.css               # toolbar + layout
-│   │   ├── public/test-models/          # smoke-test models per format
-│   │   ├── scripts/copy-to-shell.js     # dist/ → ../ModelPreviewer.Shell/Web/
+│   │   │   └── thumbnail.js             # thumbnail-ready signal
+│   │   ├── public/test-models/          # one model per format
 │   │   └── package.json
-│   ├── ModelPreviewer.Shell/            # COM server DLL (Phase 2a/2b)
+│   ├── ModelPreviewer.Shell/            # COM server DLL
 │   │   ├── Preview/
-│   │   │   ├── ModelPreviewHandler.cs   # SharpPreviewHandler (IPreviewHandler)
+│   │   │   ├── ModelPreviewHandler.cs   # SharpPreviewHandler
 │   │   │   └── ModelPreviewControl.cs   # UserControl hosting WebView2
 │   │   ├── Thumbnails/
-│   │   │   ├── ModelThumbnailProviders.cs # 6 per-extension SharpThumbnailHandler
-│   │   │   ├── ThumbnailCapture.cs      # STA worker + timeout → Bitmap|null
-│   │   │   └── ThumbnailForm.cs         # offscreen WebView2 form (hidden, no-focus)
-│   │   ├── Hosting/
-│   │   │   └── WebView2Host.cs          # lifecycle + virtual hosts + URL builders [tested]
-│   │   ├── Interop/
-│   │   │   └── ArgbBitmap.cs            # premultiply alpha for thumbnails     [tested]
-│   │   ├── PreviewLog.cs                # file logger (%LOCALAPPDATA%\ModelPreviewer\)
-│   │   └── ModelPreviewer.Shell.csproj
-│   ├── ModelPreviewer.Shell.Register/   # console tool: register/unregister (admin)
-│   │   ├── Program.cs
-│   │   ├── app.manifest                 # requireAdministrator
-│   │   └── ModelPreviewer.Shell.Register.csproj
-│   └── ModelPreviewer.Shell.Web/        # (gitignored) staged viewer bundle → copied to output
+│   │   │   ├── ModelThumbnailProviders.cs  # 6 per-extension providers
+│   │   │   ├── ThumbnailCapture.cs      # STA worker + timeout
+│   │   │   └── ThumbnailForm.cs         # offscreen WebView2 (hidden, no-focus)
+│   │   ├── Hosting/WebView2Host.cs      # lifecycle + virtual hosts + URL builders
+│   │   └── Interop/ArgbBitmap.cs        # premultiply alpha for thumbnails
+│   ├── ModelPreviewer.Shell.Register/   # register/unregister console tool
+│   └── ModelPreviewer.Shell.Web/        # (gitignored) staged viewer bundle
 ├── installer/
-│   ├── ModelPreviewer.wxs               # WiX v4 authoring (product, CAs, upgrade)
-│   ├── build.ps1                        # full pipeline: viewer → shell → MSI
-│   ├── redeploy.ps1                     # rebuild + reinstall + restart Explorer
-│   └── assets/                          # (gitignored) WebView2 bootstrapper
+│   ├── ModelPreviewer.wxs               # WiX v4 authoring
+│   ├── build.ps1                        # full pipeline
+│   └── redeploy.ps1                     # rebuild + reinstall + restart
 ├── tests/
-│   └── ModelPreviewer.Shell.Tests/      # xUnit on net48
-│       ├── WebView2HostTests.cs         # BuildPreviewUrl
-│       ├── ThumbnailUrlTests.cs         # BuildThumbnailUrl
-│       └── ArgbBitmapTests.cs           # premultiply
-├── docs/
-│   ├── manual-test.md                   # verification checklist
-│   └── superpowers/
-│       ├── specs/                       # design specs (4 phases)
-│       └── plans/                       # implementation plans (4 phases)
-└── README.md                            # this file
+│   └── ModelPreviewer.Shell.Tests/      # xUnit
+├── docs/manual-test.md                  # verification checklist
+└── README.md
 ```
 
 ---
@@ -196,51 +179,78 @@ This script: builds the MSI → stops Explorer + surrogates → uninstalls old �
 
 | Format | Extensions | Notes |
 |---|---|---|
-| glTF (binary) | `.glb` | Self-contained; DRACO compression supported. |
-| glTF (text) | `.gltf` | External `.bin`/`.png` resources load in preview; **thumbnails show geometry only** (stream-based handler has no folder access). |
-| OBJ | `.obj` | Geometry only (no material `.mtl` in thumbnails). |
-| STL | `.stl` | ASCII and binary. |
-| FBX | `.fbx` | Binary and ASCII; static mesh (no animation playback). |
-| 3DS | `.3ds` | Geometry (textures may be missing if not beside the file). |
+| glTF | `.glb` `.gltf` | DRACO + Meshopt compression; skeletal animation playback (preview pane). |
+| Wavefront OBJ | `.obj` | Geometry only. |
+| Stereolithography | `.stl` | ASCII and binary. |
+| Autodesk FBX | `.fbx` | Static mesh + animation playback. |
+| 3D Studio | `.3ds` | Geometry (textures may be missing). |
 
 ---
 
-## Extension points & future work
+## Adding a new file format
 
-### Code signing (for distribution)
-Add `signtool sign` to `build.ps1`:
-```powershell
-signtool sign /f cert.pfx /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 installer/bin/ModelPreviewer.msi
-```
-Sign both the MSI and `ModelPreviewer.Shell.dll`.
+To support a new 3D format (e.g., `.ply`):
 
-### Meshopt compression (KHR_meshopt_compression)
-Currently only DRACO is configured. To support Meshopt-compressed glTF:
+**1. Add a Three.js loader** — check if Three.js ships a loader for the format in `three/addons/loaders/`. If yes, proceed.
+
+**2. Register the loader** in `src/ModelPreviewer.Viewer/src/loader-registry.js`:
+
 ```js
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-loader.setMeshoptDecoder(MeshoptDecoder);
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+const REGISTRY = {
+  obj: OBJLoader,
+  stl: STLLoader,
+  gltf: GLTFLoader,
+  glb: GLTFLoader,
+  fbx: FBXLoader,
+  '3ds': TDSLoader,
+  ply: PLYLoader,                          // ← add
+};
 ```
-Add to `model-loader.js` alongside the DRACO setup.
 
-### Animation playback
-The viewer renders a static frame. To play skinned animation:
-- In `interactive-viewer.js`, use `THREE.AnimationMixer` + `requestAnimationFrame` loop with `mixer.update(delta)`.
-- For thumbnails, capture frame 0 (current behavior) or seek to a T-pose.
+**3. Handle the loader's return type** in `src/ModelPreviewer.Viewer/src/model-loader.js` `normalize()`:
 
-### Temp folder cleanup
-Each WebView2 session creates a unique `%TEMP%\ModelPreviewer_wv2_<guid>\` folder. Add periodic cleanup (e.g., on handler startup, delete folders older than 24h).
+Some loaders return a `Group` (OBJ, FBX, 3DS), some return `BufferGeometry` (STL, PLY), some return `{ scene, animations }` (glTF). Add a `case` if the return type differs:
 
-### Cleanup diagnostic scaffolding
-The `PreviewLog`, `window.__viewerStatus` / `window.__frames` globals, and the `ExecuteScriptAsync` probe in `ModelPreviewControl` were added during integration debugging. They're harmless but can be trimmed for production.
+```js
+case 'ply':
+    if (loaderResult && loaderResult.isBufferGeometry) {
+        return new Mesh(loaderResult, defaultMaterial());  // same as STL
+    }
+    return loaderResult;
+```
 
-### Per-user registration
-Currently per-machine (admin, HKLM). Windows 10/11 supports per-user COM (`HKCU\Software\Classes\CLSID`). Would require custom registration logic (SharpShell's registrar writes to HKLM only).
+**4. Add a thumbnail provider** in `src/ModelPreviewer.Shell/Thumbnails/ModelThumbnailProviders.cs`:
 
-### Code-signed/themed thumbnail background
-Currently transparent (user choice). For a system-themed background, read the Explorer accent color via `WM_DWMCOLORIZATIONCOLOR` and pass it to the viewer as a URL param.
+```csharp
+[ComVisible(true)]
+[Guid("<new-guid>")]
+[DisplayName("3D Model Thumbnail (PLY)")]
+[COMServerAssociation(AssociationType.FileExtension, ".ply")]
+public class PlyModelThumbnailProvider : ModelThumbnailProviderBase
+{ protected override string FileExtension => ".ply"; }
+```
 
-### Localized installer UI
-The WiX MSI uses default English UI. Add `WixUI_Localization` files for multi-language support.
+**5. Register the new provider** in `src/ModelPreviewer.Shell.Register/Program.cs`:
+
+```csharp
+private static readonly SharpShell.ISharpShellServer[] Servers =
+{
+    new ModelPreviewHandler(),
+    new GlbModelThumbnailProvider(),
+    // ...
+    new PlyModelThumbnailProvider(),       // ← add
+};
+```
+
+**6. Build + test:**
+
+```powershell
+cd src/ModelPreviewer.Viewer && npm run build && node scripts/copy-to-shell.js && cd ../..
+dotnet build src/ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj -c Debug -p:Platform=x64
+.\src\ModelPreviewer.Shell.Register\bin\Debug\ModelPreviewer.Shell.Register.exe register
+```
 
 ---
 
@@ -248,14 +258,12 @@ The WiX MSI uses default English UI. Add `WixUI_Localization` files for multi-la
 
 | Symptom | Fix |
 |---|---|
-| Blank/white preview pane | Ensure WebView2 Runtime is installed (`aka.ms/webview2`). Check `%LOCALAPPDATA%\ModelPreviewer\preview.log`. |
+| Blank/white preview pane | Ensure WebView2 Runtime is installed. Check `%LOCALAPPDATA%\ModelPreviewer\preview.log`. |
 | No thumbnails (default icons) | Kill `dllhost.exe` + restart Explorer. Large models may time out (5 s). |
-| "Error in 3D Model Preview" | Check `preview.log` for the exception. Most common: large model timeout, or unsupported format variant. |
-| Build: `Web/` missing warning | Run `npm run build` + `node scripts/copy-to-shell.js` in `ModelPreviewer.Viewer/` first. |
-| Build: `bin/x64/Release` empty | Build with `-p:Platform=x64` (the `.slnx` has no x64 solution config; build the Register project directly). |
-| Focus loss on file selection | Fixed via `WS_EX_NOACTIVATE` + `SetVisibleCore` on `ThumbnailForm`. If it recurs, verify the deployed DLL timestamp matches the build. |
-| MSI install exit 1603 | Check `%TEMP%\mp_install.log`. Usually: insufficient privileges (run elevated) or DLL locked (stop Explorer first). |
-| MSI install exit 1925 | Run as administrator (`-Verb RunAs` in `redeploy.ps1` handles this). |
+| "Error in 3D Model Preview" | Check `preview.log`. Most common: unsupported format variant or file unreadable. |
+| Build: `Web/` missing | Run `npm run build` + `node scripts/copy-to-shell.js` in the viewer first. |
+| MSI install fails (exit 1603) | Check `%TEMP%\mp_install.log`. Run as admin. Stop Explorer first. |
+| Focus loss on file selection | Verify deployed DLL is fresh (check `(Get-Item 'C:\Program Files\ModelPreviewer\ModelPreviewer.Shell.dll').LastWriteTime`). |
 
 ---
 
@@ -263,4 +271,4 @@ The WiX MSI uses default English UI. Add `WixUI_Localization` files for multi-la
 
 MIT. See [LICENSE](LICENSE).
 
-WebView2 Runtime and the Evergreen bootstrapper are © Microsoft Corporation, distributed under their respective terms.
+WebView2 Runtime and Evergreen bootstrapper are © Microsoft Corporation, distributed under their respective terms. Three.js is © Mr.doob and contributors, under the MIT license.

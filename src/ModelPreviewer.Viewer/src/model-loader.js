@@ -1,6 +1,7 @@
 import { Mesh, MeshStandardMaterial } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { getLoaderForFile, getExtension } from './loader-registry.js';
 
 function defaultMaterial() {
@@ -17,13 +18,21 @@ export function normalize(loaderResult, filename) {
         return new Mesh(loaderResult, defaultMaterial());
       }
       return loaderResult;
-    case 'gltf':
-    case 'glb':
-      // GLTFLoader returns { scene, animations, ... }.
-      return loaderResult && loaderResult.scene ? loaderResult.scene : loaderResult;
-    default:
-      // OBJ / FBX / 3DS loaders return an Object3D (Group).
-      return loaderResult;
+        case 'gltf':
+        case 'glb':
+            // GLTFLoader returns { scene, animations, ... }.
+            var scene = loaderResult && loaderResult.scene ? loaderResult.scene : loaderResult;
+            if (loaderResult && loaderResult.animations && loaderResult.animations.length) {
+                scene.userData.__animations = loaderResult.animations;
+            }
+            return scene;
+        default:
+            // OBJ / FBX / 3DS loaders return an Object3D (Group).
+            // FBX may carry .animations on the Group.
+            if (loaderResult && loaderResult.animations && loaderResult.animations.length) {
+                loaderResult.userData.__animations = loaderResult.animations;
+            }
+            return loaderResult;
   }
 }
 
@@ -69,9 +78,10 @@ export async function loadModel(url, { onProgress } = {}) {
   const Loader = getLoaderForFile(filename);
   const loader = new Loader();
 
-  if (loader instanceof GLTFLoader) {
-    loader.setDRACOLoader(getDracoLoader());
-  }
+    if (loader instanceof GLTFLoader) {
+        loader.setDRACOLoader(getDracoLoader());
+        loader.setMeshoptDecoder(MeshoptDecoder);
+    }
 
   if (base) loader.setPath(base); // FileLoader prepends this to `filename` below
   if (base && typeof loader.setResourcePath === 'function') {

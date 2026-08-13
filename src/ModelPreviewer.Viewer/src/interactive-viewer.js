@@ -1,5 +1,6 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Box3, Vector3,
+  AnimationMixer, Clock,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeFraming } from './camera-framing.js';
@@ -97,8 +98,11 @@ export async function startViewer({ canvas, container, params }) {
 
   let raf = 0;
   window.__frames = 0;
+  let mixer = null;
+  const clock = new Clock();
   const tick = () => {
     window.__frames++;
+    if (mixer) mixer.update(clock.getDelta());
     controls.update();
     renderer.render(scene, camera);
     if (params.mode === 'interactive') raf = requestAnimationFrame(tick);
@@ -123,6 +127,11 @@ export async function startViewer({ canvas, container, params }) {
       camera.lookAt(frame.target);
       camera.updateProjectionMatrix();
       controls.update();
+      const animations = modelRoot.userData.__animations || [];
+      if (animations.length > 0 && !isThumbnail) {
+        mixer = new AnimationMixer(modelRoot);
+        mixer.clipAction(animations[0]).play();
+      }
       window.__viewerStatus = 'loaded|size=' + boxSize.x.toFixed(2) + ',' + boxSize.y.toFixed(2) + ',' + boxSize.z.toFixed(2) + '|dist=' + frame.distance.toFixed(2) + '|verts=' + countVertices(modelRoot);
       reportToHost('loaded', {
         size: [boxSize.x, boxSize.y, boxSize.z],

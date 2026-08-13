@@ -37,3 +37,4 @@ dist/
 installer/bin/
 installer/WebFiles.wxs
 installer/assets/
+docs/superpowers/

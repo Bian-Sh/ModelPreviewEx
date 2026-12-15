@@ -6,11 +6,12 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 
-const [dependencyRoot, outputPath, mode] = process.argv.slice(2);
+const [dependencyRoot, outputPath, mode, bundlePath] = process.argv.slice(2);
 assert(dependencyRoot && outputPath, '必须指定验收工具目录和输出目录');
 const requireTool = createRequire(join(resolve(dependencyRoot), 'package.json'));
 const { MeshoptEncoder } = requireTool('meshoptimizer');
 const viewer = fileURLToPath(new URL('../', import.meta.url));
+const bundle = bundlePath ? resolve(bundlePath) : join(viewer, 'dist');
 const output = resolve(outputPath);
 const fixtures = join(output, 'fixtures');
 const texturePath = 'textures/panel.png';
@@ -109,7 +110,7 @@ const server = createServer(async (request, response) => {
   try {
     const path = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
     const isFixture = path.startsWith('/fixtures/');
-    const directory = isFixture ? fixtures : join(viewer, 'dist');
+    const directory = isFixture ? fixtures : bundle;
     const target = resolve(directory, isFixture ? path.slice('/fixtures/'.length) : path.slice(1));
     assert(target.startsWith(directory + sep));
     const data = await readFile(target);
@@ -247,10 +248,46 @@ async function verifyHostedSwitch() {
       initializations: window.previewEvents.filter((event) => event.type === 'preview-runtime-ready').length,
       selections: window.previewEvents.filter((event) => event.type === 'preview-ready').map((event) => event.request),
     })), { sameCanvas: true, sameContext: true, initializations: 1, selections: [1, 4, 5] });
+    for (const id of [6, 8]) {
+      await select(id, '/fixtures/animated-fbx.fbx');
+      await rendered(id);
+      assert.equal(await page.locator('#clip-select option').count(), 2);
+      await select(id + 1, '/fixtures/plain.glb');
+      await rendered(id + 1);
+      assert.equal(await page.locator('#clip-select option').count(), 0);
+    }
   } finally {
     resolve();
     await page.unroute(slow);
   }
+}
+
+async function verifyRotationLoad() {
+  const pressRotate = () => page.evaluate(() => document.querySelector('#auto-rotate').click());
+  const setVisible = (visible) => page.evaluate((value) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'preview-visibility', visible: value },
+  })), visible);
+  const sample = (duration) => page.evaluate(async (time) => {
+    const before = window.__frames;
+    const started = performance.now();
+    await new Promise((done) => setTimeout(done, time));
+    return { frames: window.__frames - before, ms: performance.now() - started };
+  }, duration);
+
+  await pressRotate();
+  await page.waitForTimeout(150);
+  const rotating = await sample(1600);
+  assert(rotating.frames > 8 && rotating.frames <= Math.ceil(rotating.ms * 30 / 1000) + 1, JSON.stringify(rotating));
+  await setVisible(false);
+  await page.waitForTimeout(100);
+  assert.equal((await sample(350)).frames, 0);
+  await setVisible(true);
+  const before = await page.evaluate(() => window.__frames);
+  await page.waitForFunction((frames) => window.__frames >= frames + 2, before);
+  await pressRotate();
+  await page.waitForTimeout(100);
+  assert.equal((await sample(350)).frames, 0);
+  console.log(`自动旋转 ${rotating.frames} 帧 / ${rotating.ms.toFixed(0)} ms，隐藏和静置均为 0 帧。`);
 }
 
 async function openModel(name, design = 'interactive') {
@@ -360,6 +397,7 @@ async function visiblePoint(kind, outward = false) {
 try {
   await verifyPreviewReadiness();
   await verifyHostedSwitch();
+  await verifyRotationLoad();
   const formats = ['plain.glb', 'duck.glb', 'meshopt.glb', 'textured.gltf', 'vCube.fbx', 'animated-fbx.fbx',
     'textured.obj', 'ascii.stl', 'slotted_disk.stl', 'portalgun.3ds'];
   for (const name of mode === '--interactions-only' ? [] : formats) {

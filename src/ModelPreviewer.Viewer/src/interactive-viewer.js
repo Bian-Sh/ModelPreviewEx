@@ -16,6 +16,8 @@ import { setupLighting } from './lighting.js';
 import { loadModel } from './model-loader.js';
 import { signalThumbnailReady } from './thumbnail.js';
 
+const AUTO_ROTATE_FRAME_MS = 1000 / 30;
+
 // Reports viewer events to the WebView2 host (chrome.webview), when running
 // inside the shell. No-op in a plain browser. Used for diagnostics: the host
 // logs model size / camera distance / load errors.
@@ -102,6 +104,9 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
   let raf = 0;
   let readinessFrame = 0;
   let lastTime = 0;
+  let redraw = false;
+  let updating = false;
+  let paneVisible = true;
   let lost = false;
   let loaded = false;
   let hasFrame = false;
@@ -124,8 +129,33 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
     report(phase);
   }
 
+  function canRender() {
+    return !signal.aborted && !isThumbnail && !lost && loaded && paneVisible && !document.hidden;
+  }
+
+  function queueFrame() {
+    if (!raf && canRender()) raf = requestAnimationFrame(tick);
+  }
+
   function requestRender() {
-    if (!raf && !signal.aborted && !isThumbnail && !lost && loaded) raf = requestAnimationFrame(tick);
+    redraw = true;
+    queueFrame();
+  }
+
+  function controlsChanged() {
+    // 帧内的相机更新已经会绘制，不能再把自动旋转标记为手动重绘。
+    if (!updating) requestRender();
+  }
+
+  function cancelFrames() {
+    cancelAnimationFrame(raf);
+    cancelAnimationFrame(readinessFrame);
+    raf = readinessFrame = lastTime = 0;
+  }
+
+  function visibilityChanged() {
+    if (!paneVisible || document.hidden) cancelFrames();
+    else requestRender();
   }
 
   function resize() {
@@ -149,9 +179,16 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
   window.__frames = 0;
   function tick(timestamp) {
     raf = 0;
-    if (signal.aborted || lost) return;
+    if (!canRender()) return;
+    const rotatingOnly = controls.autoRotate && !redraw && !player?.playing && !view.isTransitioning && timestamp >= animateUntil;
+    if (rotatingOnly && lastTime && timestamp - lastTime < AUTO_ROTATE_FRAME_MS - 0.5) {
+      queueFrame();
+      return;
+    }
     const delta = lastTime ? Math.min((timestamp - lastTime) / 1000, 0.05) : 0;
     lastTime = timestamp;
+    redraw = false;
+    updating = true;
     try {
       if (player?.playing) { player.update(delta); timeline.update(); }
       const flying = handle.flight(delta);
@@ -166,18 +203,23 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
       if (!loading.hidden && !readinessFrame) {
         readinessFrame = requestAnimationFrame(() => {
           readinessFrame = 0;
-          if (signal.aborted || lost) return;
+          if (!canRender()) return;
           loading.hidden = true;
-          still.hidden = true;
+          if (!still.hidden) {
+            still.hidden = true;
+            still.width = still.height = 1;
+          }
           window.__viewerStatus = status;
           report('preview-ready');
         });
       }
       fps.frame();
-      if (flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil) requestRender();
+      if (flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil) queueFrame();
     } catch (error) {
       releaseModel();
       showViewerError(container, error, activeRequest);
+    } finally {
+      updating = false;
     }
   }
 
@@ -192,9 +234,9 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
     loaded = false;
     activeLoad?.abort();
     activeLoad = null;
-    cancelAnimationFrame(raf);
-    cancelAnimationFrame(readinessFrame);
-    raf = readinessFrame = lastTime = animateUntil = 0;
+    cancelFrames();
+    animateUntil = 0;
+    redraw = false;
     disposeToolbar?.();
     timeline?.dispose();
     fps?.dispose();
@@ -220,24 +262,21 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
     lifetime.abort();
     releaseModel(false);
     ro.disconnect();
-    controls.removeEventListener('change', requestRender);
+    controls.removeEventListener('change', controlsChanged);
     controls.dispose();
     lighting.dispose();
     renderer.dispose();
     if (!lost) renderer.forceContextLoss();
   }
 
-  controls.addEventListener('change', requestRender);
+  controls.addEventListener('change', controlsChanged);
+  if (!isThumbnail) document.addEventListener('visibilitychange', visibilityChanged, { signal });
   window.addEventListener('pagehide', dispose, { once: true, signal });
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     lost = true;
     drag?.finish();
-    cancelAnimationFrame(raf);
-    cancelAnimationFrame(readinessFrame);
-    raf = 0;
-    readinessFrame = 0;
-    lastTime = 0;
+    cancelFrames();
     showError(container, '3D 渲染暂时中断，正在等待恢复。');
     report('webgl-context-lost');
   }, { signal });
@@ -354,6 +393,13 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
   if (hostBridge && !isThumbnail) {
     function receive(event) {
       const message = event.data;
+      if (message?.type === 'preview-visibility' && typeof message.visible === 'boolean') {
+        if (paneVisible !== message.visible) {
+          paneVisible = message.visible;
+          visibilityChanged();
+        }
+        return;
+      }
       if (!Number.isSafeInteger(message?.request) || message.request <= activeRequest) return;
       if (message.type !== 'preview-clear' && !(message.type === 'preview-open' && typeof message.model === 'string')) return;
       activeRequest = message.request;

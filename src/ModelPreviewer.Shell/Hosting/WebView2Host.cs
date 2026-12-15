@@ -44,56 +44,65 @@ namespace ModelPreviewer.Shell.Hosting
         /// </summary>
         public async System.Threading.Tasks.Task InitializeAsync(CancellationToken cancellation = default)
         {
-            // Create the environment fresh on THIS thread and use it on THIS
-            // thread. WebView2 environments are thread-affined (must be used on
-            // the thread that created them) AND only one may exist per
-            // user-data-folder per process (ERROR_BUSY otherwise). A unique
-            // folder per use sidesteps both: each thread gets its own env on its
-            // own folder, so no cross-thread access and no folder contention.
-            var environment = await CreateEnvironmentAsync();
             cancellation.ThrowIfCancellationRequested();
+            // 每个宿主在自己的 STA 创建独立环境，避免跨线程使用以及用户数据目录冲突。
+            var profile = new WebView2TemporaryProfile();
+            CoreWebView2Environment environment = null;
+            bool controllerRequested = false;
+            bool initializing = true;
+            void OnDisposed(object sender, EventArgs e)
+            {
+                webView.Disposed -= OnDisposed;
+                if (!initializing) profile.RemoveAfterExit(environment);
+            }
 
-            var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
-            try { controllerOptions.DefaultBackgroundColor = webView.DefaultBackgroundColor; }
-            catch (NotImplementedException) { }
-            await webView.EnsureCoreWebView2Async(environment, controllerOptions);
-            cancellation.ThrowIfCancellationRequested();
+            webView.Disposed += OnDisposed;
+            try
+            {
+                environment = await CreateEnvironmentAsync(profile.FullName);
+                cancellation.ThrowIfCancellationRequested();
 
-            // Web/ is copied next to the DLL at build time. Use the assembly
-            // location (NOT AppDomain.BaseDirectory, which is the prevhost.exe
-            // system folder inside the COM surrogate).
-            var webFolder = System.IO.Path.Combine(
-                System.IO.Path.GetDirectoryName(typeof(WebView2Host).Assembly.Location),
-                "Web");
+                var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
+                try { controllerOptions.DefaultBackgroundColor = webView.DefaultBackgroundColor; }
+                catch (NotImplementedException) { }
+                controllerRequested = true;
+                await webView.EnsureCoreWebView2Async(environment, controllerOptions);
+                cancellation.ThrowIfCancellationRequested();
 
-            webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                "viewer.app", webFolder,
-                CoreWebView2HostResourceAccessKind.Deny);
-            webView.CoreWebView2.NavigationStarting += (sender, args) => args.Cancel = !IsViewerPage(args.Uri);
-            webView.CoreWebView2.FrameNavigationStarting += (sender, args) => args.Cancel = true;
-            webView.CoreWebView2.NewWindowRequested += (sender, args) => args.Handled = true;
-            webView.CoreWebView2.DownloadStarting += (sender, args) => args.Cancel = true;
-            webView.CoreWebView2.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
-            webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                // COM 宿主的应用目录指向系统进程，Viewer 资源从本插件 DLL 旁读取。
+                var webFolder = System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(typeof(WebView2Host).Assembly.Location),
+                    "Web");
+
+                webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "viewer.app", webFolder,
+                    CoreWebView2HostResourceAccessKind.Deny);
+                webView.CoreWebView2.NavigationStarting += (sender, args) => args.Cancel = !IsViewerPage(args.Uri);
+                webView.CoreWebView2.FrameNavigationStarting += (sender, args) => args.Cancel = true;
+                webView.CoreWebView2.NewWindowRequested += (sender, args) => args.Handled = true;
+                webView.CoreWebView2.DownloadStarting += (sender, args) => args.Cancel = true;
+                webView.CoreWebView2.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
+                webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            }
+            finally
+            {
+                initializing = false;
+                if (webView.IsDisposed || !controllerRequested || webView.CoreWebView2 == null)
+                {
+                    webView.Disposed -= OnDisposed;
+                    profile.RemoveAfterExit(controllerRequested ? environment : null);
+                }
+            }
         }
 
-        // One environment PER USE, created on the using thread, with a UNIQUE
-        // user-data folder (under temp, so the OS reclaims it). See InitializeAsync.
-        private static System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment> CreateEnvironmentAsync()
+        private static System.Threading.Tasks.Task<CoreWebView2Environment> CreateEnvironmentAsync(string userDataFolder)
         {
-            var userDataFolder = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
-                "ModelPreviewer_wv2_" + System.Guid.NewGuid().ToString("N"));
-            System.IO.Directory.CreateDirectory(userDataFolder);
-            // --disable-gpu: in the Explorer surrogates, GPU compositing fails
-            // (page renders internally but shows a white surface and rAF is
-            // starved). Software compositing fixes both.
-            var options = new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions
+            // Explorer 宿主中 GPU 合成可能产生白屏并阻塞帧回调，保留软件合成。
+            var options = new CoreWebView2EnvironmentOptions
             {
                 AdditionalBrowserArguments = "--disable-gpu"
             };
-            return Microsoft.Web.WebView2.Core.CoreWebView2Environment
-                .CreateAsync(null, userDataFolder, options);
+            return CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
         }
 
         /// <summary>

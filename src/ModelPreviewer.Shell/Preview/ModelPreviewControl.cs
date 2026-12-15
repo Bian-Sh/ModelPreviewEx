@@ -103,6 +103,20 @@ namespace ModelPreviewer.Shell.Preview
             PreviewLog.Info($"窗格 {sessionId} 选择 {id}，WebView HWND=0x{webView.Handle.ToInt64():X}：{modelPath}");
         }
 
+        private void SendVisibility()
+        {
+            if (!viewerReady || Failed || lifetime.IsCancellationRequested) return;
+            webView.CoreWebView2?.PostWebMessageAsJson(Visible
+                ? "{\"type\":\"preview-visibility\",\"visible\":true}"
+                : "{\"type\":\"preview-visibility\",\"visible\":false}");
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            SendVisibility();
+        }
+
         private void Fail(string message)
         {
             Failed = true;
@@ -149,6 +163,7 @@ namespace ModelPreviewer.Shell.Preview
                     {
                         viewerReady = true;
                         PreviewLog.Info($"窗格 {sessionId} Viewer：{json}");
+                        SendVisibility();
                         SendSelection();
                         return;
                     }

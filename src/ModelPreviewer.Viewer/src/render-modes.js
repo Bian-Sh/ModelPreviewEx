@@ -48,6 +48,7 @@ export function disposeModel(root, mixer) {
   root.traverse((object) => {
     if (object.geometry) resources.add(object.geometry);
     if (object.skeleton) resources.add(object.skeleton);
+    if (object.isInstancedMesh) resources.add(object);
     for (const material of [object.material].flat().filter(Boolean)) {
       resources.add(material);
       for (const value of Object.values(material)) {

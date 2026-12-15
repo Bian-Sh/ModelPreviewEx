@@ -1,4 +1,4 @@
-import { AnimationMixer, BoxGeometry, Mesh, MeshStandardMaterial, MeshNormalMaterial, Group, Object3D, Texture } from 'three';
+import { AnimationMixer, BoxGeometry, InstancedMesh, Mesh, MeshStandardMaterial, MeshNormalMaterial, Group, Object3D, Texture } from 'three';
 import { vi } from 'vitest';
 import { applyRenderMode, disposeModel, restoreOriginalMaterials, RENDER_MODES } from '../src/render-modes.js';
 
@@ -76,4 +76,17 @@ test('disposes shared resources and old render overrides before switching models
   expect(stop).toHaveBeenCalledOnce();
   expect(uncache).toHaveBeenCalledWith(model);
   expect(stage.children).toHaveLength(0);
+});
+
+test('卸载时释放实例专属资源及共享的几何和材质', () => {
+  const root = new Group();
+  const geometry = new BoxGeometry();
+  const material = new MeshStandardMaterial();
+  const instances = new InstancedMesh(geometry, material, 2);
+  const morphTexture = new Texture();
+  instances.morphTexture = morphTexture;
+  root.add(instances, new Mesh(geometry, material));
+  const disposals = [instances, morphTexture, geometry, material].map((resource) => vi.spyOn(resource, 'dispose'));
+  disposeModel(root);
+  for (const disposal of disposals) expect(disposal).toHaveBeenCalledTimes(1);
 });

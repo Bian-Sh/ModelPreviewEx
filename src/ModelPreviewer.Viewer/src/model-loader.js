@@ -69,12 +69,23 @@ export async function loadModel(url, { onProgress, onParse, signal } = {}) {
   const scope = modelResourceScope(url);
   const Loader = getLoaderForFile(scope.url);
   const manager = new LoadingManager().setURLModifier(scope.resolve);
+  const embeddedUrls = new Set();
+  manager.onPreviewBlobURL = (url) => embeddedUrls.add(url);
+  function releaseEmbeddedUrls() {
+    for (const url of embeddedUrls) URL.revokeObjectURL(url);
+    embeddedUrls.clear();
+  }
   const loader = new Loader(manager);
   const draco = loader instanceof GLTFLoader ? new DRACOLoader().setDecoderPath('/draco/') : null;
   if (draco) loader.setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
 
-  const ready = new Promise((resolve) => { manager.onLoad = resolve; });
-  const stopLoading = () => manager.abort();
+  const { promise: ready, resolve: finish } = Promise.withResolvers();
+  manager.onLoad = finish;
+  function stopLoading() {
+    manager.abort();
+    releaseEmbeddedUrls();
+    finish();
+  }
   signal?.addEventListener('abort', stopLoading, { once: true });
   let root;
   manager.itemStart('model');
@@ -83,6 +94,7 @@ export async function loadModel(url, { onProgress, onParse, signal } = {}) {
     const source = await new FileLoader(manager).setResponseType(isObj ? 'text' : 'arraybuffer').loadAsync(scope.url, onProgress);
     signal?.throwIfAborted();
     onParse?.();
+    signal?.throwIfAborted();
     const directory = new URL('.', scope.url).href;
     const result = isObj ? await parseOBJ(loader, scope, source, signal) :
       draco ? await loader.parseAsync(source, directory) : loader.parse(source, directory);
@@ -96,6 +108,7 @@ export async function loadModel(url, { onProgress, onParse, signal } = {}) {
     throw formatLoadError(url, error);
   } finally {
     signal?.removeEventListener('abort', stopLoading);
+    releaseEmbeddedUrls();
     draco?.dispose();
   }
 }

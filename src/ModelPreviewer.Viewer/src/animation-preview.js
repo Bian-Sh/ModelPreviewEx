@@ -95,5 +95,5 @@ export function bindAnimationPreview(container, clips, player, requestRender) {
   timeline.addEventListener('lostpointercapture', () => { scrubPointer = null; }, { signal });
   update();
   toolbar.hidden = false;
-  return { update, dispose: () => abort.abort() };
+  return { update, dispose() { abort.abort(); clip.replaceChildren(); } };
 }

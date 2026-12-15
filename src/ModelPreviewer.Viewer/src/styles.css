@@ -67,10 +67,10 @@ summary::-webkit-details-marker { display: none; }
 #viewport-fps { margin-inline-start: auto; flex: none; display: flex; align-items: center; white-space: nowrap; font: 11px/1.4 system-ui, sans-serif; }
 #viewport-frame-count { padding-inline: 5px; min-width: calc(7ch + 10px); text-align: center; font-family: ui-monospace, monospace; }
 #viewport-render-backend-group { position: relative; display: flex; align-items: stretch; border-inline-start: 1px solid #666; }
-#viewport-render-backend { display: flex; align-items: center; width: auto; min-width: 55px; height: 20px; }
-#viewport-render-backend .render-backend-label { flex: 1; padding-inline: 5px; text-align: center; }
+#viewport-render-backend { display: flex; align-items: center; width: auto; height: 20px; padding-inline-start: 5px; border-inline-end: 0; }
+#viewport-render-backend:has(.render-backend-arrow[hidden]) { justify-content: center; min-width: 55px; padding-inline-end: 6px; }
 #viewport-render-backend .render-backend-arrow { display: grid; place-items: center; padding-inline: 2px; color: var(--muted); pointer-events: none; }
-#viewport-render-backend .render-backend-arrow svg { width: 10px; height: 10px; }
+#viewport-render-backend .render-backend-arrow svg { width: 8px; height: 8px; }
 #viewport-render-backend[data-software="true"] { color: #f1d18b; }
 #viewport-render-backend[aria-expanded="true"] { background: #505050; }
 #viewport-render-backend-group button:not(:disabled) { pointer-events: auto; }

@@ -355,8 +355,25 @@ async function verifySoftwareResolution() {
       assert(await backend.evaluate((element) => element === document.activeElement));
       const arrowBounds = await arrow.boundingBox();
       const iconBounds = await arrow.locator('svg').boundingBox();
+      const backendTail = await backend.evaluate((button) => {
+        const text = document.createRange();
+        text.selectNodeContents(button.querySelector('.render-backend-label'));
+        return button.getBoundingClientRect().right - text.getBoundingClientRect().right;
+      });
+      assert.equal(backendTail, 12, '后端文字末端到按钮右缘应为 12 px');
+      assert.equal(arrowBounds.width, 12);
       assert.equal(iconBounds.x - arrowBounds.x, 2);
       assert.equal(arrowBounds.x + arrowBounds.width - iconBounds.x - iconBounds.width, 2);
+      const toolbar = await preview.locator('#view-options summary').evaluate((button) => {
+        const svg = button.querySelector('svg');
+        const circle = svg.querySelector('circle').getBBox();
+        const arrow = svg.lastElementChild.getBBox();
+        const stroke = parseFloat(getComputedStyle(svg).strokeWidth);
+        return { width: button.getBoundingClientRect().width, gap: (arrow.x - circle.x - circle.width - stroke) * svg.getScreenCTM().a };
+      });
+      assert.equal(toolbar.width, width <= 285 ? 24 : 27, '渲染选项按钮宽度应保持不变');
+      assert(toolbar.gap >= 2, '渲染选项图标与箭头之间至少留 2 px');
+      console.log(`${width} px 窗格：后端按钮尾部 ${backendTail} px，渲染选项按钮 ${toolbar.width} px，图标间距 ${toolbar.gap.toFixed(1)} px。`);
       await preview.mouse.click(arrowBounds.x + arrowBounds.width / 2, arrowBounds.y + arrowBounds.height / 2);
       assert(await menu.isVisible());
       assert.equal(await countRequests(), 0, '点击箭头不应直接切换模式');

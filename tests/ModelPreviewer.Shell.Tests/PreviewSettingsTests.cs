@@ -42,5 +42,19 @@ namespace ModelPreviewer.Shell.Tests
             Assert.Null(PreviewSettings.FromMessage("{\"source\":\"model-previewer\",\"type\":\"loaded\",\"padding\":27,\"autoRotate\":true}"));
             Assert.Null(PreviewSettings.FromMessage("{"));
         }
+
+        [Theory]
+        [InlineData("model-previewer", "preview-renderer-mode", true)]
+        [InlineData("model-previewer", "preview-runtime-ready", false)]
+        [InlineData("untrusted", null, null)]
+        public void RendererMessagesCarryBackendWithoutModifyingPreferences(string source, string type, bool? software)
+        {
+            var messageType = type ?? "preview-renderer-mode";
+            var value = software == true ? "true" : "false";
+            var json = "{\"source\":\"" + source + "\",\"type\":\"" + messageType + "\",\"software\":" + value + ",\"padding\":27,\"autoRotate\":true}";
+            Assert.Null(PreviewSettings.FromMessage(json, out var parsedType, out _, out var parsedSoftware));
+            Assert.Equal(type, parsedType);
+            Assert.Equal(software, parsedSoftware);
+        }
     }
 }

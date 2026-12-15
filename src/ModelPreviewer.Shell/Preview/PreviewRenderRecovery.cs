@@ -5,6 +5,7 @@ namespace ModelPreviewer.Shell.Preview
         public PreviewRenderRecovery(bool accelerated) { Accelerated = accelerated; }
 
         public bool Accelerated { get; private set; }
+        public bool? ActualSoftware { get; set; }
         public bool RuntimeReady { get; set; }
         public bool FirstFramePending { get; set; }
         public bool ContextLost { get; set; }
@@ -20,9 +21,22 @@ namespace ModelPreviewer.Shell.Preview
         public bool TryUseSoftware()
         {
             if (!Accelerated) return false;
-            Accelerated = false;
-            RuntimeReady = FirstFramePending = ContextLost = false;
+            Reset(false);
             return true;
+        }
+
+        public bool TrySelectSoftware(bool software)
+        {
+            if ((ActualSoftware ?? !Accelerated) == software) return false;
+            Reset(!software);
+            return true;
+        }
+
+        private void Reset(bool accelerated)
+        {
+            Accelerated = accelerated;
+            ActualSoftware = null;
+            RuntimeReady = FirstFramePending = ContextLost = false;
         }
     }
 }

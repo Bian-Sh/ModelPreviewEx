@@ -202,14 +202,36 @@ namespace ModelPreviewer.Shell.Preview
                 failure = recovery.ContextLost ? "WebGL 上下文未恢复" : recovery.RuntimeReady ? "等待 3D 首帧超时" : "初始化 3D 渲染器超时";
             }
 
-            renderTimer.Stop();
             if (!recovery.TryUseSoftware()) { Fail(failure); return; }
             PreviewLog.Info($"窗格 {sessionId} 改用兼容渲染：{failure}。");
+            RestartRenderer("正在改用兼容渲染器…");
+        }
+
+        private void RestartRenderer(string message)
+        {
+            renderTimer.Stop();
             rendererFailure = null;
-            ShowError("正在改用兼容渲染器…");
+            ShowError(message);
             CloseBrowser();
             CreateBrowser();
             Initialize();
+        }
+
+        private void SwitchRenderer(bool software, CancellationToken cancellation)
+        {
+            // 在 WebView2 消息回调之外释放旧宿主；旧回调随浏览器一起失效。
+            BeginInvoke(new Action(() =>
+            {
+                if (cancellation.IsCancellationRequested || disposed || Failed || rendererFailure != null || !IsHandleCreated) return;
+                if (modelPath == null || !Visible || IsIconic(GetAncestor(Handle, RootWindow)) || !recovery.TrySelectSoftware(software))
+                {
+                    PostMessage("{\"type\":\"preview-renderer-mode-unchanged\"}");
+                    return;
+                }
+                var mode = software ? "软件渲染" : "硬件渲染";
+                PreviewLog.Info($"窗格 {sessionId} 手动切换到{mode}。");
+                RestartRenderer($"正在切换到{mode}…");
+            }));
         }
 
         private void Fail(string message)
@@ -259,14 +281,20 @@ namespace ModelPreviewer.Shell.Preview
                 {
                     if (cancellation.IsCancellationRequested || Failed || rendererFailure != null || !host.IsViewerPage(e.Source)) return;
                     var json = e.WebMessageAsJson;
-                    var updated = PreviewSettings.FromMessage(json, out var type, out var messageRequest);
+                    var updated = PreviewSettings.FromMessage(json, out var type, out var messageRequest, out var software);
                     if (type == "preview-runtime-ready" && !recovery.RuntimeReady)
                     {
                         recovery.RuntimeReady = true;
+                        recovery.ActualSoftware = software;
                         PreviewLog.Info($"窗格 {sessionId} Viewer：{json}");
                         UpdateRenderWatch();
                         SendVisibility();
                         SendSelection();
+                        return;
+                    }
+                    if (type == "preview-renderer-mode" && recovery.RuntimeReady && software.HasValue && IsHandleCreated)
+                    {
+                        SwitchRenderer(software.Value, cancellation);
                         return;
                     }
                     if (type == "webgl-context-lost" || type == "webgl-context-restored")

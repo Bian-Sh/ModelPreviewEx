@@ -50,6 +50,8 @@ namespace ModelPreviewer.Shell.Preview
             public int? Padding { get; set; }
             [DataMember(Name = "autoRotate")]
             public bool? AutoRotate { get; set; }
+            [DataMember(Name = "software")]
+            public bool? Software { get; set; }
         }
 
         public static PreviewSettings Read(Stream input)
@@ -68,12 +70,13 @@ namespace ModelPreviewer.Shell.Preview
                 new Document { Preview = new PreviewSettings(Padding, AutoRotate) });
         }
 
-        public static PreviewSettings FromMessage(string json) => FromMessage(json, out _, out _);
+        public static PreviewSettings FromMessage(string json) => FromMessage(json, out _, out _, out _);
 
-        internal static PreviewSettings FromMessage(string json, out string messageType, out int? request)
+        internal static PreviewSettings FromMessage(string json, out string messageType, out int? request, out bool? software)
         {
             messageType = null;
             request = null;
+            software = null;
             if (string.IsNullOrEmpty(json) || json.Length > 4096) return null;
             try
             {
@@ -83,6 +86,7 @@ namespace ModelPreviewer.Shell.Preview
                     if (message?.Source != "model-previewer") return null;
                     messageType = message.Type;
                     request = message.Request;
+                    software = message.Software;
                     if (messageType != "settings" ||
                         !message.Padding.HasValue || !message.AutoRotate.HasValue) return null;
                     return new PreviewSettings(message.Padding, message.AutoRotate.Value);

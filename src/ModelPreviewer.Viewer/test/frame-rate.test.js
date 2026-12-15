@@ -1,32 +1,29 @@
 import { createFrameRateMeter } from '../src/frame-rate.js';
 
-function createStatus(software) {
+function createStatus() {
   const count = { textContent: '' };
-  const backend = { hidden: true };
-  const output = { hidden: true, querySelector: (selector) => selector === '#viewport-frame-count' ? count : backend };
-  return { meter: createFrameRateMeter(output, software), count, backend, output };
+  const output = { hidden: true, querySelector: () => count };
+  return { meter: createFrameRateMeter(output), count, output };
 }
 
-test('软件渲染即使帧率很低也继续显示原因，停下后区分静止', () => {
-  const { meter, count, backend, output } = createStatus(true);
+test('停止绘制、等待首个采样和极低帧率显示不同状态', () => {
+  const { meter, count, output } = createStatus();
   try {
     expect(output.hidden).toBe(false);
-    expect(backend.hidden).toBe(false);
-    expect(count.textContent).toBe('静止');
+    expect(count.textContent).toBe('渲染暂停');
     meter.frame(0, true);
-    meter.frame(800, true);
-    expect(count.textContent).toBe('1 FPS');
-    meter.frame(900, false);
-    expect(count.textContent).toBe('静止');
-    expect(backend.hidden).toBe(false);
+    expect(count.textContent).toBe('-- FPS');
+    meter.frame(2250, true);
+    expect(count.textContent).toBe('<1 FPS');
+    meter.frame(2300, false);
+    expect(count.textContent).toBe('渲染暂停');
   } finally { meter.dispose(); }
   expect(output.hidden).toBe(true);
 });
 
-test('硬件或未知后端不被标为软件，恢复播放后重新计帧', () => {
-  const { meter, count, backend } = createStatus(false);
+test('恢复播放后重新计帧，不含停止绘制的时间', () => {
+  const { meter, count } = createStatus();
   try {
-    expect(backend.hidden).toBe(true);
     for (let timestamp = 0; timestamp <= 600; timestamp += 100) meter.frame(timestamp, true);
     expect(count.textContent).toBe('10 FPS');
     meter.frame(620, false);

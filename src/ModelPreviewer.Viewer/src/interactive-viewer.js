@@ -12,6 +12,7 @@ import { createPivotHandle } from './pivot-handle.js';
 import { createPreviewScale } from './preview-scale.js';
 import { createContinuousDrag } from './continuous-drag.js';
 import { createFrameRateMeter } from './frame-rate.js';
+import { bindRenderBackend } from './render-backend.js';
 import { applyRenderMode, disposeModel } from './render-modes.js';
 import { renderPixelRatio, usesSoftwareWebGL } from './render-resolution.js';
 import { setupLighting } from './lighting.js';
@@ -28,8 +29,10 @@ function reportToHost(type, data) {
   try {
     if (typeof window !== 'undefined' && window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage({ source: 'model-previewer', type, ...data });
+      return true;
     }
   } catch (_) { /* ignore */ }
+  return false;
 }
 
 function countVertices(root) {
@@ -129,9 +132,13 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   let animateUntil = 0;
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  const backend = isThumbnail ? null : bindRenderBackend(container, {
+    software, known: Boolean(adapterInfo && adapter), signal,
+    switchTo: hostBridge ? (software) => report('preview-renderer-mode', { software }) : null,
+  });
 
   function report(type, data = {}) {
-    reportToHost(type, { ...data, request: activeRequest });
+    return reportToHost(type, { ...data, request: activeRequest });
   }
 
   function showPhase(phase, message) {
@@ -274,6 +281,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
 
   function releaseModel(preserveFrame = true) {
     clearScaleNotice();
+    backend?.close();
     if (!isThumbnail && preserveFrame && hasFrame && still.hidden) {
       still.width = canvas.width;
       still.height = canvas.height;
@@ -393,7 +401,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
 
   function bindModelView(box, animations, modelSignal) {
     controls.enabled = true;
-    fps = createFrameRateMeter(container.querySelector('#viewport-fps'), software);
+    fps = createFrameRateMeter(container.querySelector('#viewport-fps'));
     view.setAutoRotate(autoRotate);
     environment = createSceneEnvironment(scene, box);
     gizmo = createOrientationGizmo({ canvas, container, view, onChange: requestRender });
@@ -453,6 +461,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   if (hostBridge && !isThumbnail) {
     function receive(event) {
       const message = event.data;
+      if (message?.type === 'preview-renderer-mode-unchanged') { backend.reset(); return; }
       if (message?.type === 'preview-visibility' && typeof message.visible === 'boolean') {
         if (paneVisible !== message.visible) {
           paneVisible = message.visible;

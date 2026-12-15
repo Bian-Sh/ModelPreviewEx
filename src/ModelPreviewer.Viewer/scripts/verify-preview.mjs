@@ -321,6 +321,9 @@ async function verifySoftwareResolution() {
       const size = () => canvas.evaluate((element) => [element.width, element.height, element.clientWidth, element.clientHeight]);
       const frameCount = preview.locator('#viewport-frame-count');
       const backend = preview.locator('#viewport-render-backend');
+      const menuToggle = preview.locator('#viewport-render-backend-toggle');
+      const menu = preview.locator('#viewport-render-backend-menu');
+      const countRequests = () => preview.evaluate(() => window.previewEvents.filter((event) => event.type === 'preview-renderer-mode').length);
       const pressRotate = () => preview.evaluate(() => document.querySelector('#auto-rotate').click());
       const waitForFrames = async (action, count = 1) => {
         const before = await preview.evaluate(() => window.__frames);
@@ -335,10 +338,28 @@ async function verifySoftwareResolution() {
       const timelineBounds = await preview.locator('#animation-preview').boundingBox();
       assert(statusBounds.x >= 0 && statusBounds.x + statusBounds.width <= width);
       assert(statusBounds.y + statusBounds.height <= timelineBounds.y);
+      await menuToggle.press('Enter');
+      assert(await menu.isVisible());
+      const menuBounds = await menu.boundingBox();
+      assert(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= width);
+      assert(menuBounds.y + menuBounds.height <= statusBounds.y);
+      const choices = menu.getByRole('menuitemradio');
+      assert.deepEqual(await choices.allTextContents(), ['硬件渲染', '软件渲染']);
+      assert.equal(await choices.nth(1).getAttribute('aria-checked'), 'true');
+      await preview.screenshot({ path: join(output, `viewer-backend-menu-${width}.png`) });
+      await choices.nth(1).press('Escape');
+      assert(await menu.isHidden());
+      assert(await menuToggle.evaluate((element) => element === document.activeElement));
+      await menuToggle.click();
+      await choices.nth(1).click();
+      assert.equal(await countRequests(), 0);
+      await menuToggle.click();
+      await preview.mouse.click(width / 2, height / 2);
+      assert(await menu.isHidden());
 
       await preview.locator('#clip-play').click();
       await preview.waitForFunction(() => document.querySelector('#clip-time').valueAsNumber > 0.10);
-      await preview.waitForFunction(() => Number.parseInt(document.querySelector('#viewport-frame-count').textContent, 10) > 0);
+      await preview.waitForFunction(() => /^(?:[1-9]\d*|<1) FPS$/.test(document.querySelector('#viewport-frame-count').textContent));
       const movingFps = await frameCount.textContent();
       await preview.screenshot({ path: join(output, `viewer-software-${width}.png`) });
       await waitForFrames(() => preview.locator('#clip-time').evaluate((track) => {
@@ -346,8 +367,8 @@ async function verifySoftwareResolution() {
         track.dispatchEvent(new Event('input', { bubbles: true }));
       }));
       assert.equal(await preview.locator('#clip-play').getAttribute('aria-pressed'), 'false');
-      await pressRotate();
-      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '静止');
+      await waitForFrames(pressRotate);
+      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '渲染暂停');
       const x = Math.floor(width * 0.4);
       const y = Math.floor(height * 0.45);
       await preview.mouse.move(x, y);
@@ -368,8 +389,8 @@ async function verifySoftwareResolution() {
       await select(2, 'duck.glb');
       assert(backendDuringSwitch, '切换模型时不应隐藏软件渲染提示');
       assert(await backend.isVisible());
-      await pressRotate();
-      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '静止');
+      await waitForFrames(pressRotate);
+      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '渲染暂停');
       const native = `${width * dpi}×${height * dpi}`;
       assert.deepEqual(await preview.evaluate(() => [...window.renderedSizes]), [`${native}/${native}`]);
       const before = await preview.evaluate(() => window.__frames);
@@ -394,6 +415,18 @@ async function verifySoftwareResolution() {
       await emulateDpi(dpi);
       await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, resized * dpi);
       assert.deepEqual(await size(), [resized * dpi, height * dpi, resized, height]);
+      if (dpi === 1) await backend.click();
+      else {
+        await menuToggle.press('ArrowDown');
+        await choices.nth(1).press('ArrowUp');
+        assert(await choices.nth(0).evaluate((element) => element === document.activeElement));
+        await choices.nth(0).press('Enter');
+      }
+      assert(await backend.isDisabled());
+      assert(await menuToggle.isDisabled());
+      await backend.evaluate((button) => button.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      assert.equal(await countRequests(), 1);
+      assert.equal(await preview.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-renderer-mode').software), false);
       console.log(`软件预览 ${width}×${height} @ ${dpi}×：绘制和显示缓冲均为 ${native}，动画采样 ${movingFps}；重绘后随 DPI 更新。`);
     } finally { await preview.close(); }
   }
@@ -452,7 +485,7 @@ async function verifyAnimationInput() {
   const before = (await page.evaluate(pixels)).hash;
   await page.mouse.click(playButton.x, playButton.y);
   await page.waitForFunction(() => document.querySelector('#clip-time').valueAsNumber > 0.10);
-  await page.waitForFunction(() => parseInt(document.querySelector('#viewport-fps').textContent, 10) > 0, null, { timeout: 4000 });
+  await page.waitForFunction(() => /^(?:[1-9]\d*|<1) FPS$/.test(document.querySelector('#viewport-frame-count').textContent), null, { timeout: 4000 });
   assert.notEqual((await page.evaluate(pixels)).hash, before);
   await page.mouse.click(playButton.x, playButton.y);
   assert.equal(await play.getAttribute('aria-pressed'), 'false');

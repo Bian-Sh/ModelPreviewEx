@@ -1,6 +1,5 @@
-export function createFrameRateMeter(output, software) {
+export function createFrameRateMeter(output) {
   const count = output.querySelector('#viewport-frame-count');
-  output.querySelector('#viewport-render-backend').hidden = !software;
   let sample = null;
   let frames = 0;
   function show(text) {
@@ -9,7 +8,7 @@ export function createFrameRateMeter(output, software) {
   function idle() {
     sample = null;
     frames = 0;
-    show('静止');
+    show('渲染暂停');
   }
   idle();
   output.hidden = false;
@@ -18,13 +17,14 @@ export function createFrameRateMeter(output, software) {
       if (!continuous) { idle(); return; }
       if (sample === null) {
         sample = timestamp;
-        show('计帧中');
+        show('-- FPS');
         return;
       }
       frames++;
       const elapsed = timestamp - sample;
       if (elapsed >= 600) {
-        show(`${Math.round(frames * 1000 / elapsed)} FPS`);
+        const fps = frames * 1000 / elapsed;
+        show(fps < 1 ? '<1 FPS' : `${Math.round(fps)} FPS`);
         sample = timestamp;
         frames = 0;
       }

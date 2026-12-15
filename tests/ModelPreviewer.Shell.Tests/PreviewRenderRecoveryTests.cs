@@ -44,5 +44,33 @@ namespace ModelPreviewer.Shell.Tests
             Assert.True(recovery.TimeoutMs(true) > 0);
             Assert.False(new PreviewRenderRecovery(false).TryUseSoftware());
         }
+
+        [Fact]
+        public void SelectingCurrentBackendKeepsStateButSwitchingResetsIt()
+        {
+            var recovery = new PreviewRenderRecovery(true) { RuntimeReady = true, FirstFramePending = true, ContextLost = true };
+            Assert.False(recovery.TrySelectSoftware(false));
+            Assert.True(recovery.RuntimeReady);
+            Assert.True(recovery.TrySelectSoftware(true));
+            Assert.False(recovery.Accelerated);
+            Assert.False(recovery.RuntimeReady);
+            Assert.False(recovery.FirstFramePending);
+            Assert.False(recovery.ContextLost);
+            Assert.False(recovery.TrySelectSoftware(true));
+            Assert.True(recovery.TrySelectSoftware(false));
+            Assert.True(recovery.Accelerated);
+            Assert.True(recovery.TryUseSoftware());
+            Assert.False(recovery.TryUseSoftware());
+        }
+
+        [Fact]
+        public void HardwarePreferenceWithActualSoftwareStillAllowsRetryingHardware()
+        {
+            var recovery = new PreviewRenderRecovery(true) { RuntimeReady = true, ActualSoftware = true };
+            Assert.False(recovery.TrySelectSoftware(true));
+            Assert.True(recovery.TrySelectSoftware(false));
+            Assert.True(recovery.Accelerated);
+            Assert.Null(recovery.ActualSoftware);
+        }
     }
 }

@@ -290,6 +290,32 @@ async function verifyRotationLoad() {
   console.log(`自动旋转 ${rotating.frames} 帧 / ${rotating.ms.toFixed(0)} ms，隐藏和静置均为 0 帧。`);
 }
 
+async function verifySoftwareResolution() {
+  const viewports = [[591, 677, 1], [172, 480, 2]];
+  for (const [width, height, dpi] of viewports) {
+    const preview = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: dpi });
+    try {
+      await preview.goto(`${origin}/index.html?mode=interactive&model=/fixtures/duck.glb&software=1&autoRotate=true`);
+      await preview.waitForFunction(() => window.__viewerStatus?.startsWith('loaded|'));
+      const size = () => preview.locator('#canvas').evaluate((canvas) => [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight]);
+      const moving = await size();
+      assert(moving[0] < width * dpi && moving[0] * moving[1] <= 144000);
+      assert.deepEqual(moving.slice(2), [width, height]);
+      await preview.screenshot({ path: join(output, `viewer-software-${width}.png`) });
+      await preview.evaluate(() => document.querySelector('#auto-rotate').click());
+      await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, width * dpi);
+      assert.deepEqual(await size(), [width * dpi, height * dpi, width, height]);
+      const before = await preview.evaluate(() => window.__frames);
+      await preview.waitForTimeout(300);
+      assert.equal(await preview.evaluate(() => window.__frames), before);
+      await preview.mouse.move(width / 2, height / 2);
+      await preview.mouse.wheel(0, 330);
+      await preview.waitForFunction((target) => document.querySelector('#canvas').width < target, width * dpi);
+      await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, width * dpi);
+    } finally { await preview.close(); }
+  }
+}
+
 async function openModel(name, design = 'interactive') {
   await page.goto(`${origin}/index.html?mode=${design}&model=/fixtures/${name}`);
   const status = await page.waitForFunction(() => {
@@ -398,6 +424,7 @@ try {
   await verifyPreviewReadiness();
   await verifyHostedSwitch();
   await verifyRotationLoad();
+  await verifySoftwareResolution();
   const formats = ['plain.glb', 'duck.glb', 'meshopt.glb', 'textured.gltf', 'vCube.fbx', 'animated-fbx.fbx',
     'textured.obj', 'ascii.stl', 'slotted_disk.stl', 'portalgun.3ds'];
   for (const name of mode === '--interactions-only' ? [] : formats) {

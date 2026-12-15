@@ -19,11 +19,15 @@ namespace ModelPreviewer.Shell.Hosting
         public const string ModelOrigin = "https://model.local";
 
         private readonly WebView2 webView;
+        private readonly bool accelerated;
         private string expectedPage;
 
-        public WebView2Host(WebView2 webView)
+        public WebView2Host(WebView2 webView) : this(webView, false) { }
+
+        internal WebView2Host(WebView2 webView, bool accelerated)
         {
             this.webView = webView;
+            this.accelerated = accelerated;
         }
 
         /// <summary>
@@ -59,7 +63,7 @@ namespace ModelPreviewer.Shell.Hosting
             webView.Disposed += OnDisposed;
             try
             {
-                environment = await CreateEnvironmentAsync(profile.FullName);
+                environment = await CreateEnvironmentAsync(profile.FullName, accelerated);
                 cancellation.ThrowIfCancellationRequested();
 
                 var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
@@ -95,13 +99,12 @@ namespace ModelPreviewer.Shell.Hosting
             }
         }
 
-        private static System.Threading.Tasks.Task<CoreWebView2Environment> CreateEnvironmentAsync(string userDataFolder)
+        // 关闭窗口 GPU 合成并不需要关闭 WebGL 的硬件绘制。
+        internal static string BrowserArguments(bool accelerated) => accelerated ? "--disable-gpu-compositing" : "--disable-gpu";
+
+        private static System.Threading.Tasks.Task<CoreWebView2Environment> CreateEnvironmentAsync(string userDataFolder, bool accelerated)
         {
-            // Explorer 宿主中 GPU 合成可能产生白屏并阻塞帧回调，保留软件合成。
-            var options = new CoreWebView2EnvironmentOptions
-            {
-                AdditionalBrowserArguments = "--disable-gpu"
-            };
+            var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = BrowserArguments(accelerated) };
             return CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
         }
 
@@ -132,7 +135,7 @@ namespace ModelPreviewer.Shell.Hosting
 
         internal void NavigateSession(PreviewSettings settings)
         {
-            Navigate(ViewerOrigin + "/index.html?mode=interactive&hosted=1" + settings.ToQueryString());
+            Navigate(ViewerOrigin + "/index.html?mode=interactive&hosted=1" + (accelerated ? "" : "&software=1") + settings.ToQueryString());
         }
 
         public bool IsViewerPage(string source) => string.Equals(expectedPage, source, StringComparison.Ordinal);

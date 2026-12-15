@@ -8,7 +8,8 @@ const settings = new URLSearchParams(window.location.search);
 const value = settings.get('padding');
 const canvas = document.getElementById('canvas');
 const container = document.getElementById('app');
-startViewer({ canvas, container, params, hostBridge: settings.get('hosted') === '1' ? window.chrome?.webview : undefined, preferences: {
+startViewer({ canvas, container, params, hostBridge: settings.get('hosted') === '1' ? window.chrome?.webview : undefined,
+  forceSoftware: settings.get('software') === '1', preferences: {
   padding: normalizePadding(value?.trim() ? Number(value) : undefined),
   autoRotate: settings.get('autoRotate') === 'true',
-} }).catch((error) => showViewerError(container, error));
+} }).catch((error) => showViewerError(container, error, undefined, 'preview-renderer-error'));

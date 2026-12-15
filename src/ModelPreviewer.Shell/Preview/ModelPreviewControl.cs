@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -18,19 +20,24 @@ namespace ModelPreviewer.Shell.Preview
     public class ModelPreviewControl : PreviewHandlerControl
     {
         internal static readonly Color PreviewBackground = Color.FromArgb(28, 28, 28);
-        private readonly WebView2 webView = new WebView2 { Dock = DockStyle.Fill, BackColor = PreviewBackground, DefaultBackgroundColor = PreviewBackground };
+        private WebView2 webView;
         private readonly Panel browserSurface = new Panel { Dock = DockStyle.Fill, BackColor = PreviewBackground };
         private readonly Panel statusPanel = new Panel { Dock = DockStyle.Fill, BackColor = PreviewBackground };
         private readonly System.Windows.Forms.Timer stageTimer = new System.Windows.Forms.Timer { Interval = 120 };
-        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        private readonly System.Windows.Forms.Timer renderTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        private readonly Stopwatch renderWait = new Stopwatch();
+        private readonly PreviewRenderRecovery recovery;
         private readonly string sessionId = Guid.NewGuid().ToString("N");
+        private CancellationTokenSource browserLifetime;
         private InteractiveModelResources resources;
         private string modelPath;
+        private string rendererFailure;
         private int request;
         private bool started;
-        private bool viewerReady;
+        private bool disposed;
         private string pendingStage;
         internal bool Failed { get; private set; }
+        internal bool UsesHardware => recovery.Accelerated;
         private readonly Label statusLabel = new Label
         {
             Dock = DockStyle.Fill,
@@ -41,11 +48,23 @@ namespace ModelPreviewer.Shell.Preview
             ForeColor = Color.White,
         };
 
-        public ModelPreviewControl()
+        private const uint RootWindow = 2;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hwnd);
+
+        public ModelPreviewControl() : this(true) { }
+
+        internal ModelPreviewControl(bool accelerated)
         {
+            recovery = new PreviewRenderRecovery(accelerated);
             BackColor = PreviewBackground;
             browserSurface.Region = new Region(Rectangle.Empty);
-            browserSurface.Controls.Add(webView);
+            CreateBrowser();
             statusPanel.Controls.Add(statusLabel);
             Controls.Add(browserSurface);
             Controls.Add(statusPanel);
@@ -55,6 +74,13 @@ namespace ModelPreviewer.Shell.Preview
                 stageTimer.Stop();
                 statusLabel.Text = pendingStage;
             };
+            renderTimer.Tick += WatchRenderer;
+        }
+
+        private void CreateBrowser()
+        {
+            webView = new WebView2 { Dock = DockStyle.Fill, BackColor = PreviewBackground, DefaultBackgroundColor = PreviewBackground };
+            browserSurface.Controls.Add(webView);
         }
 
         private void SetStage(string message)
@@ -77,36 +103,62 @@ namespace ModelPreviewer.Shell.Preview
         {
             modelPath = filePath;
             request++;
-            if (viewerReady) SendSelection();
+            recovery.FirstFramePending = false;
+            if (recovery.RuntimeReady) SendSelection();
             else if (!started) Initialize();
+            UpdateRenderWatch();
         }
 
         internal void UnloadModel()
         {
             modelPath = null;
             request++;
+            recovery.FirstFramePending = false;
             resources?.Clear();
             stageTimer.Stop();
-            if (viewerReady && !Failed) SendSelection();
+            if (recovery.RuntimeReady) SendSelection();
+            UpdateRenderWatch();
         }
 
         private void SendSelection()
         {
+            if (Failed || rendererFailure != null) return;
             var id = request.ToString(CultureInfo.InvariantCulture);
             if (modelPath == null)
             {
-                webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"preview-clear\",\"request\":" + id + "}");
+                PostMessage("{\"type\":\"preview-clear\",\"request\":" + id + "}");
                 return;
             }
             var url = resources.Select(request, modelPath);
-            webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"preview-open\",\"request\":" + id + ",\"model\":\"" + url + "\"}");
-            PreviewLog.Info($"窗格 {sessionId} 选择 {id}，WebView HWND=0x{webView.Handle.ToInt64():X}：{modelPath}");
+            if (PostMessage("{\"type\":\"preview-open\",\"request\":" + id + ",\"model\":\"" + url + "\"}"))
+                PreviewLog.Info($"窗格 {sessionId} 选择 {id}，WebView HWND=0x{webView.Handle.ToInt64():X}：{modelPath}");
+        }
+
+        private bool PostMessage(string json)
+        {
+            try
+            {
+                var core = webView?.CoreWebView2;
+                if (core == null)
+                {
+                    RendererFailed("3D 预览进程已退出。");
+                    return false;
+                }
+                core.PostWebMessageAsJson(json);
+                return true;
+            }
+            catch (Exception error) when (error is InvalidOperationException || error is COMException)
+            {
+                PreviewLog.Error("发送预览消息", error);
+                RendererFailed("3D 预览进程未响应或已退出。");
+                return false;
+            }
         }
 
         private void SendVisibility()
         {
-            if (!viewerReady || Failed || lifetime.IsCancellationRequested) return;
-            webView.CoreWebView2?.PostWebMessageAsJson(Visible
+            if (recovery?.RuntimeReady != true || Failed || disposed || rendererFailure != null) return;
+            PostMessage(Visible
                 ? "{\"type\":\"preview-visibility\",\"visible\":true}"
                 : "{\"type\":\"preview-visibility\",\"visible\":false}");
         }
@@ -115,64 +167,122 @@ namespace ModelPreviewer.Shell.Preview
         {
             base.OnVisibleChanged(e);
             SendVisibility();
+            UpdateRenderWatch();
+        }
+
+        private void UpdateRenderWatch()
+        {
+            if (disposed || recovery == null) return;
+            renderWait.Reset();
+            var active = !Failed && Visible && modelPath != null;
+            renderTimer.Enabled = active && (rendererFailure != null || recovery.TimeoutMs(active) > 0);
+        }
+
+        private void RendererFailed(string message)
+        {
+            rendererFailure = message;
+            UpdateRenderWatch();
+        }
+
+        private void WatchRenderer(object sender, EventArgs e)
+        {
+            if (!IsHandleCreated || !Visible || ClientSize.Width <= 0 || ClientSize.Height <= 0 || IsIconic(GetAncestor(Handle, RootWindow)))
+            {
+                renderWait.Reset();
+                return;
+            }
+
+            var failure = rendererFailure;
+            if (failure == null)
+            {
+                var timeout = recovery.TimeoutMs(modelPath != null);
+                if (timeout == 0) { renderTimer.Stop(); return; }
+                if (!renderWait.IsRunning) renderWait.Start();
+                if (renderWait.ElapsedMilliseconds < timeout) return;
+                failure = recovery.ContextLost ? "WebGL 上下文未恢复" : recovery.RuntimeReady ? "等待 3D 首帧超时" : "初始化 3D 渲染器超时";
+            }
+
+            renderTimer.Stop();
+            if (!recovery.TryUseSoftware()) { Fail(failure); return; }
+            PreviewLog.Info($"窗格 {sessionId} 改用兼容渲染：{failure}。");
+            rendererFailure = null;
+            ShowError("正在改用兼容渲染器…");
+            CloseBrowser();
+            CreateBrowser();
+            Initialize();
         }
 
         private void Fail(string message)
         {
             Failed = true;
-            resources?.Clear();
+            renderTimer.Stop();
+            CloseBrowser();
             ShowError(message);
         }
 
         private async void Initialize()
         {
             started = true;
-            var cancellation = lifetime.Token;
+            browserLifetime = new CancellationTokenSource();
+            var cancellation = browserLifetime.Token;
+            var browser = webView;
+            UpdateRenderWatch();
             try
             {
-                var host = new WebView2Host(webView);
+                var host = new WebView2Host(browser, UsesHardware);
                 var preferences = PreviewSettingsStore.ReadAsync();
                 await host.InitializeAsync(cancellation);
                 var settings = await preferences;
                 cancellation.ThrowIfCancellationRequested();
-                resources = new InteractiveModelResources(webView.CoreWebView2);
-                PreviewLog.Info($"窗格 {sessionId} 初始化 WebView2，浏览器 PID={webView.CoreWebView2.BrowserProcessId}。");
+                var core = browser.CoreWebView2;
+                resources = new InteractiveModelResources(core);
+                PreviewLog.Info($"窗格 {sessionId} 初始化 WebView2，浏览器 PID={core.BrowserProcessId}，WebGL 首选={(UsesHardware ? "硬件" : "软件")}。");
 
-                webView.CoreWebView2.NavigationCompleted += (s, e) =>
+                core.NavigationCompleted += (s, e) =>
                 {
                     if (cancellation.IsCancellationRequested) return;
                     PreviewLog.Info($"NavigationCompleted: success={e.IsSuccess} httpStatus={e.HttpStatusCode}"
                         + (e.IsSuccess ? string.Empty : " webError=" + e.WebErrorStatus));
                     if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                        Fail("无法载入 3D 预览页面：" + e.WebErrorStatus);
+                        RendererFailed("无法载入 3D 预览页面：" + e.WebErrorStatus);
                 };
-                webView.CoreWebView2.ProcessFailed += (s, e) =>
+                core.ProcessFailed += (s, e) =>
                 {
                     if (cancellation.IsCancellationRequested) return;
                     PreviewLog.Info("WebView2 进程异常：" + e.ProcessFailedKind);
                     if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
-                        e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
-                        Fail("3D 预览进程已退出，请重新选择文件。");
+                        e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                        e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                        RendererFailed("3D 预览进程未响应或已退出。");
                 };
-                webView.CoreWebView2.WebMessageReceived += (s, e) =>
+                core.WebMessageReceived += (s, e) =>
                 {
-                    if (cancellation.IsCancellationRequested || !host.IsViewerPage(e.Source)) return;
+                    if (cancellation.IsCancellationRequested || Failed || rendererFailure != null || !host.IsViewerPage(e.Source)) return;
                     var json = e.WebMessageAsJson;
                     var updated = PreviewSettings.FromMessage(json, out var type, out var messageRequest);
-                    if (type == "preview-runtime-ready" && !viewerReady)
+                    if (type == "preview-runtime-ready" && !recovery.RuntimeReady)
                     {
-                        viewerReady = true;
+                        recovery.RuntimeReady = true;
                         PreviewLog.Info($"窗格 {sessionId} Viewer：{json}");
+                        UpdateRenderWatch();
                         SendVisibility();
                         SendSelection();
                         return;
                     }
-                    if (type == "error" && !viewerReady)
+                    if (type == "webgl-context-lost" || type == "webgl-context-restored")
                     {
-                        Fail("无法初始化 3D 渲染器。");
+                        recovery.ContextLost = type == "webgl-context-lost";
+                        PreviewLog.Info("Viewer：" + json);
+                        UpdateRenderWatch();
                         return;
                     }
-                    if (Failed || messageRequest != request || modelPath == null) return;
+                    if (type == "preview-renderer-error" && (!recovery.RuntimeReady || messageRequest == request))
+                    {
+                        PreviewLog.Info("Viewer：" + json);
+                        RendererFailed(recovery.RuntimeReady ? "3D 渲染失败。" : "无法初始化 3D 渲染器。");
+                        return;
+                    }
+                    if (messageRequest != request || modelPath == null) return;
                     if (updated != null) PreviewSettingsStore.Queue(updated);
                     else if (json.Length <= 4096) PreviewLog.Info("Viewer：" + json);
                     switch (type)
@@ -180,13 +290,15 @@ namespace ModelPreviewer.Shell.Preview
                         case "preview-reading": SetStage("正在读取模型文件…"); break;
                         case "preview-parsing": SetStage("正在解析模型与资源…"); break;
                         case "preview-preparing": SetStage("正在准备 3D 场景…"); break;
-                        case "preview-rendering": SetStage("正在渲染首帧…"); break;
-                        case "webgl-context-lost":
-                            stageTimer.Stop();
-                            statusLabel.Text = "3D 渲染暂时中断，正在等待恢复。";
+                        case "preview-rendering":
+                            recovery.FirstFramePending = true;
+                            UpdateRenderWatch();
+                            SetStage("正在渲染首帧…");
                             break;
                         case "preview-ready":
                         case "error":
+                            recovery.FirstFramePending = false;
+                            UpdateRenderWatch();
                             stageTimer.Stop();
                             browserSurface.Region = null;
                             statusPanel.Hide();
@@ -207,23 +319,35 @@ namespace ModelPreviewer.Shell.Preview
             {
                 if (cancellation.IsCancellationRequested) return;
                 PreviewLog.Error("LoadModel", ex);
-                Fail("无法启动 3D 预览：" + ex.Message);
+                RendererFailed("无法启动 3D 预览：" + ex.Message);
             }
+        }
+
+        private void CloseBrowser()
+        {
+            browserLifetime?.Cancel();
+            browserLifetime?.Dispose();
+            browserLifetime = null;
+            try { resources?.Dispose(); }
+            catch (Exception error) when (error is InvalidOperationException || error is COMException)
+            { PreviewLog.Error("关闭模型资源处理器", error); }
+            resources = null;
+            var browser = webView;
+            webView = null;
+            try { browser?.Dispose(); }
+            catch (Exception error) { PreviewLog.Error("关闭 WebView2", error); }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && !lifetime.IsCancellationRequested)
+            if (disposing && !disposed)
             {
-                lifetime.Cancel();
+                disposed = true;
                 PreviewSettingsStore.Flush();
-                resources?.Dispose();
-                // WebView2.Dispose() closes the underlying controller; ignore any
-                // failures during shutdown.
-                try { webView.Dispose(); } catch { /* ignore */ }
+                CloseBrowser();
+                renderTimer.Dispose();
                 stageTimer.Dispose();
                 statusPanel.Dispose();
-                lifetime.Dispose();
             }
             base.Dispose(disposing);
         }

@@ -109,8 +109,8 @@ namespace ModelPreviewer.Shell.Hosting
         public void Dispose()
         {
             disposed = true;
-            browser.WebResourceRequested -= Serve;
             Clear();
+            browser.WebResourceRequested -= Serve;
         }
     }
 }

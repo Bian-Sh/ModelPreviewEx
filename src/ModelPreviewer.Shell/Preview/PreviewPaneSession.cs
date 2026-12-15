@@ -9,6 +9,11 @@ namespace ModelPreviewer.Shell.Preview
         private PreviewPaneSlot owner;
         private ModelPreviewControl viewer;
         private Timer idleTimer;
+        private bool accelerate;
+
+        public PreviewPaneSession() : this(true) { }
+
+        internal PreviewPaneSession(bool accelerate) { this.accelerate = accelerate; }
 
         public void Attach(PreviewPaneSlot slot, string filePath)
         {
@@ -17,8 +22,9 @@ namespace ModelPreviewer.Shell.Preview
             idleTimer?.Stop();
             if (viewer == null || viewer.Failed)
             {
+                if (viewer != null) accelerate = viewer.UsesHardware;
                 viewer?.Dispose();
-                viewer = new ModelPreviewControl { Dock = DockStyle.Fill };
+                viewer = new ModelPreviewControl(accelerate) { Dock = DockStyle.Fill };
             }
             owner = slot;
             slot.Controls.Add(viewer);
@@ -40,6 +46,7 @@ namespace ModelPreviewer.Shell.Preview
                 {
                     idleTimer.Stop();
                     if (owner != null) return;
+                    accelerate = viewer.UsesHardware;
                     viewer.Dispose();
                     viewer = null;
                     idleTimer.Dispose();

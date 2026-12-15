@@ -12,6 +12,7 @@ import { createPivotHandle } from './pivot-handle.js';
 import { createContinuousDrag } from './continuous-drag.js';
 import { createFrameRateMeter } from './frame-rate.js';
 import { applyRenderMode, disposeModel } from './render-modes.js';
+import { renderPixelRatio, usesSoftwareWebGL } from './render-resolution.js';
 import { setupLighting } from './lighting.js';
 import { loadModel } from './model-loader.js';
 import { signalThumbnailReady } from './thumbnail.js';
@@ -45,15 +46,16 @@ function showError(container, message) {
   el.style.display = message ? 'block' : 'none';
 }
 
-export function showViewerError(container, error, request) {
+export function showViewerError(container, error, request, type = 'error') {
   const message = String(error?.message ?? error);
   window.__viewerStatus = 'error|' + message;
   container.querySelector('#loading').hidden = true;
   showError(container, `无法预览模型：${message}`);
-  reportToHost('error', { message, request });
+  reportToHost(type, { message, request });
 }
 
-export async function startViewer({ canvas, container, params, hostBridge, preferences = { padding: DEFAULT_PADDING, autoRotate: false } }) {
+export async function startViewer({ canvas, container, params, hostBridge, forceSoftware = false,
+  preferences = { padding: DEFAULT_PADDING, autoRotate: false } }) {
   window.__viewerStatus = 'viewer-starting';
   const isThumbnail = params.mode === 'thumbnail';
   const loading = container.querySelector('#loading');
@@ -62,7 +64,11 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
   const renderer = new WebGLRenderer({
     canvas, antialias: true, preserveDrawingBuffer: true, alpha: isThumbnail, logarithmicDepthBuffer: !isThumbnail,
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const gl = renderer.getContext();
+  const adapterInfo = gl.getExtension('WEBGL_debug_renderer_info');
+  const adapter = adapterInfo ? gl.getParameter(adapterInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const software = !isThumbnail && (forceSoftware || usesSoftwareWebGL(adapter));
+  renderer.setPixelRatio(renderPixelRatio(1, 1, window.devicePixelRatio, software, false));
 
   const scene = new Scene();
   if (isThumbnail)
@@ -185,7 +191,7 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
       queueFrame();
       return;
     }
-    const delta = lastTime ? Math.min((timestamp - lastTime) / 1000, 0.05) : 0;
+    const delta = lastTime ? Math.min((timestamp - lastTime) / 1000, 0.2) : 0;
     lastTime = timestamp;
     redraw = false;
     updating = true;
@@ -193,6 +199,9 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
       if (player?.playing) { player.update(delta); timeline.update(); }
       const flying = handle.flight(delta);
       view.update(timestamp, delta);
+      const continuous = flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil;
+      const ratio = renderPixelRatio(viewportWidth, viewportHeight, window.devicePixelRatio, software, continuous || handle.isNavigating);
+      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
       const lens = view.renderCamera();
       environment.update(controls.target, controls.getDistance());
       renderer.render(scene, lens);
@@ -214,10 +223,11 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
         });
       }
       fps.frame();
-      if (flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil) queueFrame();
+      if (continuous) queueFrame();
+      else lastTime = 0;
     } catch (error) {
       releaseModel();
-      showViewerError(container, error, activeRequest);
+      showViewerError(container, error, activeRequest, 'preview-renderer-error');
     } finally {
       updating = false;
     }
@@ -284,6 +294,7 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
     lost = false;
     if (!window.__viewerStatus.startsWith('error|')) showError(container, '');
     if (loaded && isThumbnail) renderer.render(scene, camera);
+    if (!isThumbnail) report('webgl-context-restored');
     requestRender();
   }, { signal });
 
@@ -413,7 +424,7 @@ export async function startViewer({ canvas, container, params, hostBridge, prefe
     }
     hostBridge.addEventListener('message', receive);
     signal.addEventListener('abort', () => hostBridge.removeEventListener('message', receive), { once: true });
-    reportToHost('preview-runtime-ready', { renderer: crypto.randomUUID() });
+    reportToHost('preview-runtime-ready', { renderer: crypto.randomUUID(), adapter, software });
   } else if (params.model) await openModel(params.model);
   else {
     window.__viewerStatus = 'no-model';

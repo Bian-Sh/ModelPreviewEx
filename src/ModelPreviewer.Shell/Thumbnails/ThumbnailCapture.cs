@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace ModelPreviewer.Shell.Thumbnails
@@ -29,37 +30,41 @@ namespace ModelPreviewer.Shell.Thumbnails
             }
             catch { return null; }
 
-            Bitmap result = null;
-            var done = new ManualResetEvent(false);
+            var done = new TaskCompletionSource<Bitmap>();
+            var cancellation = new CancellationTokenSource(TimeoutMs);
 
             var thread = new Thread(() =>
             {
+                Bitmap result = null;
                 try
                 {
-                    var form = new ThumbnailForm(tempPath, size);
-                    form.FormClosed += (s, e) => done.Set();
-                    Application.Run(form);
-                    result = form.Result;
+                    using (var form = new ThumbnailForm(tempPath, size, cancellation.Token))
+                    {
+                        Application.Run(form);
+                        result = form.Result;
+                    }
                 }
-                catch { result = null; }
-                finally { done.Set(); }
+                catch { }
+                finally
+                {
+                    if (!done.TrySetResult(result)) result?.Dispose();
+                    cancellation.Dispose();
+                    try { File.Delete(tempPath); Directory.Delete(Path.GetDirectoryName(tempPath)); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
             thread.Start();
 
-            bool ok = done.WaitOne(TimeoutMs);
-            if (!ok)
-            {
-                // Timed out: best-effort; the background thread finishes on its own.
-                return null;
-            }
-            return result;
+            if (!done.Task.Wait(TimeoutMs)) done.TrySetResult(null);
+            return done.Task.Result;
         }
 
         private static string WriteTempModel(Stream stream, string extension)
         {
-            var dir = Path.Combine(Path.GetTempPath(), "ModelPreviewer");
+            var dir = Path.Combine(Path.GetTempPath(), "ModelPreviewer", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, "model" + Guid.NewGuid().ToString("N") + extension);
             using (var fs = File.Create(path)) { stream.CopyTo(fs); }

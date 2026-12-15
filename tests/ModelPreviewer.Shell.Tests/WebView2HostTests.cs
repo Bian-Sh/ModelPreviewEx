@@ -1,4 +1,5 @@
 using ModelPreviewer.Shell.Hosting;
+using System.IO;
 using Xunit;
 
 namespace ModelPreviewer.Shell.Tests
@@ -38,6 +39,32 @@ namespace ModelPreviewer.Shell.Tests
             var url = WebView2Host.BuildPreviewUrl(@"C:\duck.glb");
             Assert.EndsWith("duck.glb", url);
             Assert.Contains("https%3A%2F%2Fmodel.local%2Fduck.glb", url);
+        }
+
+        [Theory]
+        [InlineData("https://model.local/parts/t%C3%A9st%231.png", true)]
+        [InlineData("https://model.local/parts/model.glb", true)]
+        [InlineData("https://remote.example/parts/model.glb", false)]
+        [InlineData("https://model.local/parts%5Coutside.png", false)]
+        [InlineData("https://model.local/parts/model.glb%3Astream", false)]
+        [InlineData("https://model.local/parts../model.glb", false)]
+        [InlineData("https://user@model.local/parts/model.glb", false)]
+        public void ModelResourcesRemainInMappedFolder(string url, bool allowed)
+        {
+            Assert.Equal(allowed, ModelResourcePath.IsAllowed(Path.GetTempPath(), url));
+        }
+
+        [Theory]
+        [InlineData("https://model.local/17/parts/test%231.png", true)]
+        [InlineData("https://model.local/16/parts/test.png", false)]
+        [InlineData("https://model.local/170/parts/test.png", false)]
+        [InlineData("https://model.local/17/../outside.png", false)]
+        [InlineData("https://model.local/17/parts%2Foutside.png", false)]
+        public void InteractiveResourcesRequireCurrentSelection(string url, bool allowed)
+        {
+            Assert.Equal(allowed, ModelResourcePath.TryResolve(Path.GetTempPath(), url, "17", out var path));
+            if (allowed) Assert.Equal(Path.Combine(Path.GetTempPath(), "parts", "test#1.png"), path);
+            else Assert.Null(path);
         }
     }
 }

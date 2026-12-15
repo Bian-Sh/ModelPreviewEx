@@ -24,14 +24,14 @@ namespace ModelPreviewer.Shell.Preview
 #pragma warning restore CS0618
     public class ModelPreviewHandler : SharpPreviewHandler
     {
+        private readonly PreviewPaneSession session = new PreviewPaneSession();
+
         protected override PreviewHandlerControl DoPreview()
         {
             PreviewLog.Info("DoPreview start: " + SelectedFilePath);
             try
             {
-                var control = new ModelPreviewControl();
-                control.LoadModel(SelectedFilePath);
-                return control;
+                return new PreviewPaneSlot(session, SelectedFilePath);
             }
             catch (Exception ex)
             {
@@ -39,7 +39,7 @@ namespace ModelPreviewer.Shell.Preview
                 // Explorer render its generic "error in handler" message.
                 PreviewLog.Error("DoPreview", ex);
                 var err = new ModelPreviewControl();
-                err.ShowError("Ошибка инициализации: " + ex.Message);
+                err.ShowError("无法初始化 3D 预览：" + ex.Message);
                 return err;
             }
         }

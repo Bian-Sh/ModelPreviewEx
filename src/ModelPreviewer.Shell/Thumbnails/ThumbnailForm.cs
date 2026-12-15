@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ModelPreviewer.Shell.Hosting;
@@ -20,13 +21,15 @@ namespace ModelPreviewer.Shell.Thumbnails
         private readonly WebView2 webView = new WebView2 { Dock = DockStyle.Fill };
         private readonly string modelPath;
         private readonly int size;
+        private readonly CancellationToken cancellation;
 
         public Bitmap Result { get; private set; }
 
-        public ThumbnailForm(string modelPath, int size)
+        public ThumbnailForm(string modelPath, int size, CancellationToken cancellation)
         {
             this.modelPath = modelPath;
             this.size = size;
+            this.cancellation = cancellation;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -36,18 +39,7 @@ namespace ModelPreviewer.Shell.Thumbnails
             Controls.Add(webView);
         }
 
-        // WS_EX_NOACTIVATE + never shown: the form runs its WebView2 message pump
-        // but is never shown as a foreground window, so generating a thumbnail
-        // doesn't steal focus from Explorer (which made Explorer's window appear
-        // to minimize/flicker on file selection).
-        private bool _allowVisible = false;
-
-        protected override void SetVisibleCore(bool value)
-        {
-            if (!_allowVisible) value = false;       // never show the form
-            if (!IsHandleCreated) CreateControl();    // but force the HWND so WebView2 can attach
-            base.SetVisibleCore(value);
-        }
+        protected override bool ShowWithoutActivation => true;
 
         protected override CreateParams CreateParams
         {
@@ -66,7 +58,7 @@ namespace ModelPreviewer.Shell.Thumbnails
             {
                 var host = new WebView2Host(webView);
                 webView.DefaultBackgroundColor = Color.Transparent; // before init
-                await host.InitializeAsync();
+                await host.InitializeAsync(cancellation);
                 host.RegisterModelFolder(Path.GetDirectoryName(modelPath) ?? string.Empty);
                 host.NavigateThumbnail(modelPath, size);
 
@@ -75,13 +67,14 @@ namespace ModelPreviewer.Shell.Thumbnails
                 bool loaded = false;
                 while (DateTime.UtcNow < deadline)
                 {
-                    await Task.Delay(100);
+                    await Task.Delay(100, cancellation);
                     var s = await webView.CoreWebView2.ExecuteScriptAsync("window.__viewerStatus");
-                    if (s != null && s.Contains("loaded")) { loaded = true; break; }
+                    if (s != null && s.StartsWith("\"loaded|", StringComparison.Ordinal)) { loaded = true; break; }
+                    if (s != null && s.StartsWith("\"error|", StringComparison.Ordinal)) return;
                 }
                 if (!loaded) { Result = null; return; }
 
-                await Task.Delay(60); // let the single thumbnail frame paint
+                await Task.Delay(60, cancellation);
 
                 using (var ms = new MemoryStream())
                 {

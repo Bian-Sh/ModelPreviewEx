@@ -20,6 +20,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
     <PackageReference Include="SharpShell" Version="2.7.2" />
+    <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 
   <!-- Copy the staged Phase 1 viewer bundle (Web/) next to the DLL on build. -->

@@ -1,5 +1,8 @@
 using System;
+using System.Threading;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using ModelPreviewer.Shell.Preview;
 
 namespace ModelPreviewer.Shell.Hosting
 {
@@ -16,6 +19,7 @@ namespace ModelPreviewer.Shell.Hosting
         public const string ModelOrigin = "https://model.local";
 
         private readonly WebView2 webView;
+        private string expectedPage;
 
         public WebView2Host(WebView2 webView)
         {
@@ -38,7 +42,7 @@ namespace ModelPreviewer.Shell.Hosting
         /// host (mapped to the Web/ bundle next to the DLL). Must be awaited
         /// before navigation.
         /// </summary>
-        public async System.Threading.Tasks.Task InitializeAsync()
+        public async System.Threading.Tasks.Task InitializeAsync(CancellationToken cancellation = default)
         {
             // Create the environment fresh on THIS thread and use it on THIS
             // thread. WebView2 environments are thread-affined (must be used on
@@ -47,8 +51,13 @@ namespace ModelPreviewer.Shell.Hosting
             // folder per use sidesteps both: each thread gets its own env on its
             // own folder, so no cross-thread access and no folder contention.
             var environment = await CreateEnvironmentAsync();
+            cancellation.ThrowIfCancellationRequested();
 
-            await webView.EnsureCoreWebView2Async(environment);
+            var controllerOptions = environment.CreateCoreWebView2ControllerOptions();
+            try { controllerOptions.DefaultBackgroundColor = webView.DefaultBackgroundColor; }
+            catch (NotImplementedException) { }
+            await webView.EnsureCoreWebView2Async(environment, controllerOptions);
+            cancellation.ThrowIfCancellationRequested();
 
             // Web/ is copied next to the DLL at build time. Use the assembly
             // location (NOT AppDomain.BaseDirectory, which is the prevhost.exe
@@ -59,7 +68,13 @@ namespace ModelPreviewer.Shell.Hosting
 
             webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "viewer.app", webFolder,
-                Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+                CoreWebView2HostResourceAccessKind.Deny);
+            webView.CoreWebView2.NavigationStarting += (sender, args) => args.Cancel = !IsViewerPage(args.Uri);
+            webView.CoreWebView2.FrameNavigationStarting += (sender, args) => args.Cancel = true;
+            webView.CoreWebView2.NewWindowRequested += (sender, args) => args.Handled = true;
+            webView.CoreWebView2.DownloadStarting += (sender, args) => args.Cancel = true;
+            webView.CoreWebView2.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
+            webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
         }
 
         // One environment PER USE, created on the using thread, with a UNIQUE
@@ -87,17 +102,36 @@ namespace ModelPreviewer.Shell.Hosting
         /// </summary>
         public void RegisterModelFolder(string modelFolder)
         {
-            webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                "model.local", modelFolder,
-                Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+            var core = webView.CoreWebView2;
+            core.SetVirtualHostNameToFolderMapping("model.local", modelFolder, CoreWebView2HostResourceAccessKind.Allow);
+            core.AddWebResourceRequestedFilter(ModelOrigin + "/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                if (!ModelResourcePath.IsAllowed(modelFolder, args.Request.Uri))
+                    args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            };
         }
 
         /// <summary>
         /// Navigates the viewer to the preview URL for the given model file.
         /// </summary>
-        public void NavigatePreview(string filePath)
+        public void NavigatePreview(string filePath, PreviewSettings settings)
         {
-            webView.CoreWebView2.Navigate(BuildPreviewUrl(filePath));
+            Navigate(BuildPreviewUrl(filePath) + settings.ToQueryString());
+        }
+
+        internal void NavigateSession(PreviewSettings settings)
+        {
+            Navigate(ViewerOrigin + "/index.html?mode=interactive&hosted=1" + settings.ToQueryString());
+        }
+
+        public bool IsViewerPage(string source) => string.Equals(expectedPage, source, StringComparison.Ordinal);
+
+        private void Navigate(string url)
+        {
+            expectedPage = new Uri(url).AbsoluteUri;
+            webView.CoreWebView2.Navigate(expectedPage);
         }
 
         /// <summary>Builds the viewer thumbnail URL for a model file + size. Pure.</summary>
@@ -112,7 +146,7 @@ namespace ModelPreviewer.Shell.Hosting
         /// <summary>Navigates the viewer to the thumbnail URL for the given model + size.</summary>
         public void NavigateThumbnail(string filePath, int size)
         {
-            webView.CoreWebView2.Navigate(BuildThumbnailUrl(filePath, size));
+            Navigate(BuildThumbnailUrl(filePath, size));
         }
 
         /// <summary>Captures the current WebView2 frame as a PNG into the target stream.</summary>

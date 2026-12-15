@@ -1,8 +1,6 @@
-const SOFTWARE_PIXEL_BUDGET = 144000;
-
-export function renderPixelRatio(width, height, devicePixelRatio, software, moving) {
-  const native = Math.min(devicePixelRatio || 1, 2);
-  return software && moving ? Math.min(native, Math.sqrt(SOFTWARE_PIXEL_BUDGET / Math.max(1, width * height))) : native;
+export function renderPixelRatio(devicePixelRatio, thumbnail = false) {
+  const native = devicePixelRatio || 1;
+  return thumbnail ? Math.min(native, 2) : native;
 }
 
 export function usesSoftwareWebGL(rendererName) {

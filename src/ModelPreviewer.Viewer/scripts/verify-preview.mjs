@@ -120,8 +120,7 @@ const server = createServer(async (request, response) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
-const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 540, height: 480 } });
-await page.addInitScript(() => {
+function installPreviewBridge() {
   window.previewEvents = [];
   window.chrome ??= {};
   window.chrome.webview = new EventTarget();
@@ -135,7 +134,9 @@ await page.addInitScript(() => {
       else callback(timestamp);
     });
   }
-});
+}
+const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 540, height: 480 } });
+await page.addInitScript(installPreviewBridge);
 const exceptions = [];
 const network = [];
 page.on('pageerror', (error) => exceptions.push(error.message));
@@ -291,27 +292,109 @@ async function verifyRotationLoad() {
 }
 
 async function verifySoftwareResolution() {
-  const viewports = [[591, 677, 1], [172, 480, 2]];
+  const viewports = [[591, 677, 1], [172, 480, 2.5]];
   for (const [width, height, dpi] of viewports) {
     const preview = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: dpi });
     try {
-      await preview.goto(`${origin}/index.html?mode=interactive&model=/fixtures/duck.glb&software=1&autoRotate=true`);
-      await preview.waitForFunction(() => window.__viewerStatus?.startsWith('loaded|'));
-      const size = () => preview.locator('#canvas').evaluate((canvas) => [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight]);
-      const moving = await size();
-      assert(moving[0] < width * dpi && moving[0] * moving[1] <= 144000);
-      assert.deepEqual(moving.slice(2), [width, height]);
-      await preview.screenshot({ path: join(output, `viewer-software-${width}.png`) });
-      await preview.evaluate(() => document.querySelector('#auto-rotate').click());
-      await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, width * dpi);
+      await preview.addInitScript(installPreviewBridge);
+      await preview.addInitScript(() => {
+        window.renderedSizes = new Set();
+        const schedule = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (callback) => schedule((timestamp) => {
+          const before = window.__frames;
+          callback(timestamp);
+          if (window.__frames === before) return;
+          const canvas = document.querySelector('#canvas');
+          const gl = canvas.getContext('webgl2');
+          window.renderedSizes.add(`${canvas.width}×${canvas.height}/${gl.drawingBufferWidth}×${gl.drawingBufferHeight}`);
+        });
+      });
+      await preview.goto(`${origin}/index.html?mode=interactive&hosted=1&software=1&autoRotate=true`);
+      await preview.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-runtime-ready'));
+      async function select(request, name) {
+        await preview.evaluate(({ request, name }) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'preview-open', request, model: `/fixtures/${name}` },
+        })), { request, name });
+        await preview.waitForFunction((request) => window.previewEvents.some((event) => event.type === 'preview-ready' && event.request === request), request);
+      }
+      const canvas = preview.locator('#canvas');
+      const size = () => canvas.evaluate((element) => [element.width, element.height, element.clientWidth, element.clientHeight]);
+      const frameCount = preview.locator('#viewport-frame-count');
+      const backend = preview.locator('#viewport-render-backend');
+      const pressRotate = () => preview.evaluate(() => document.querySelector('#auto-rotate').click());
+      const waitForFrames = async (action, count = 1) => {
+        const before = await preview.evaluate(() => window.__frames);
+        await action();
+        await preview.waitForFunction((target) => window.__frames >= target, before + count);
+      };
+      await select(1, 'animated-fbx.fbx');
       assert.deepEqual(await size(), [width * dpi, height * dpi, width, height]);
+      assert.equal(await backend.textContent(), '软件渲染');
+      assert(await backend.isVisible());
+      const statusBounds = await preview.locator('#viewport-fps').boundingBox();
+      const timelineBounds = await preview.locator('#animation-preview').boundingBox();
+      assert(statusBounds.x >= 0 && statusBounds.x + statusBounds.width <= width);
+      assert(statusBounds.y + statusBounds.height <= timelineBounds.y);
+
+      await preview.locator('#clip-play').click();
+      await preview.waitForFunction(() => document.querySelector('#clip-time').valueAsNumber > 0.10);
+      await preview.waitForFunction(() => Number.parseInt(document.querySelector('#viewport-frame-count').textContent, 10) > 0);
+      const movingFps = await frameCount.textContent();
+      await preview.screenshot({ path: join(output, `viewer-software-${width}.png`) });
+      await waitForFrames(() => preview.locator('#clip-time').evaluate((track) => {
+        track.value = `${Number(track.max) / 2}`;
+        track.dispatchEvent(new Event('input', { bubbles: true }));
+      }));
+      assert.equal(await preview.locator('#clip-play').getAttribute('aria-pressed'), 'false');
+      await pressRotate();
+      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '静止');
+      const x = Math.floor(width * 0.4);
+      const y = Math.floor(height * 0.45);
+      await preview.mouse.move(x, y);
+      await waitForFrames(async () => {
+        await preview.mouse.down({ button: 'right' });
+        await preview.mouse.move(x + 15, y + 9, { steps: 3 });
+        await preview.keyboard.down('w');
+      }, 3);
+      await preview.keyboard.up('w');
+      await preview.mouse.up({ button: 'right' });
+      await waitForFrames(() => preview.mouse.wheel(0, 330), 2);
+      await pressRotate();
+      let backendDuringSwitch = false;
+      await preview.route('**/fixtures/duck.glb', async (route) => {
+        try { backendDuringSwitch = await backend.isVisible(); }
+        finally { await route.continue(); }
+      });
+      await select(2, 'duck.glb');
+      assert(backendDuringSwitch, '切换模型时不应隐藏软件渲染提示');
+      assert(await backend.isVisible());
+      await pressRotate();
+      await preview.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '静止');
+      const native = `${width * dpi}×${height * dpi}`;
+      assert.deepEqual(await preview.evaluate(() => [...window.renderedSizes]), [`${native}/${native}`]);
       const before = await preview.evaluate(() => window.__frames);
       await preview.waitForTimeout(300);
       assert.equal(await preview.evaluate(() => window.__frames), before);
-      await preview.mouse.move(width / 2, height / 2);
-      await preview.mouse.wheel(0, 330);
-      await preview.waitForFunction((target) => document.querySelector('#canvas').width < target, width * dpi);
-      await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, width * dpi);
+
+      const resized = width + 2;
+      await waitForFrames(() => preview.setViewportSize({ width: resized, height }));
+      assert.deepEqual(await size(), [resized * dpi, height * dpi, resized, height]);
+      const display = await preview.context().newCDPSession(preview);
+      const nextDpi = dpi === 1 ? 1.25 : 2;
+      const emulateDpi = (deviceScaleFactor) => display.send('Emulation.setDeviceMetricsOverride', {
+        width: resized, height, deviceScaleFactor, mobile: false,
+      });
+      await waitForFrames(async () => {
+        await emulateDpi(nextDpi);
+        // CDP 仅修改 DPI 时不派发原生的窗口变化通知。
+        await preview.evaluate(() => window.dispatchEvent(new Event('resize')));
+      });
+      assert.deepEqual(await size(), [Math.floor(resized * nextDpi), Math.floor(height * nextDpi), resized, height]);
+      await pressRotate();
+      await emulateDpi(dpi);
+      await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, resized * dpi);
+      assert.deepEqual(await size(), [resized * dpi, height * dpi, resized, height]);
+      console.log(`软件预览 ${width}×${height} @ ${dpi}×：绘制和显示缓冲均为 ${native}，动画采样 ${movingFps}；重绘后随 DPI 更新。`);
     } finally { await preview.close(); }
   }
 }
@@ -420,7 +503,7 @@ async function visiblePoint(kind, outward = false) {
   }, { type: kind, side: outward });
 }
 
-try {
+async function verifyViewer() {
   await verifyPreviewReadiness();
   await verifyHostedSwitch();
   await verifyRotationLoad();
@@ -634,6 +717,11 @@ try {
   assert.deepEqual(exceptions, []);
   console.log('Scene View, clips, Pivot, cursor wrapping, WebGL restoration, thumbnails, and malformed model: passed');
   if (mode !== '--interactions-only') await writeFile(join(output, 'browser-results.json'), JSON.stringify({ models: results, ui: 'passed', previewReadiness: 'passed', hotSwap: 'passed', clips: 'passed', pivot: 'passed', cursorWrap: 'passed', webglRestoration: 'passed', thumbnail: 'passed', malformed: 'passed' }, null, 2));
+}
+
+try {
+  if (mode === '--render-quality-only') await verifySoftwareResolution();
+  else await verifyViewer();
 } finally {
   await browser.close();
   await new Promise((done) => server.close(done));

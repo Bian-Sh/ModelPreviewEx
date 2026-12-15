@@ -21,6 +21,8 @@ node scripts/copy-to-shell.js
 
 浏览器测试脚本 `scripts/verify-preview.mjs` 需要独立工具目录里的 `playwright`、`meshoptimizer`，以及已安装的 Chrome。向脚本依次传入工具目录和输出目录。完整交互验收需先在输出目录的 `fixtures/animated-fbx.fbx` 放入一个可重新分发或由测试者自行提供、至少含两个动画片段的 FBX；该样本不随仓库发布。
 
+使用第三个参数 `--render-quality-only` 可单独检查软件预览的画布分辨率、帧率状态和窄窗布局；同样需要准备动画 FBX 样本。
+
 ## 模块职责
 
 - `src/model-loader.js`、`src/model-resources.js`：解析模型，限制资源请求范围；Draco 解码器从本地 `/draco/` 加载。

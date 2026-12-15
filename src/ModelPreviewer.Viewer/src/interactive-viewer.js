@@ -71,7 +71,6 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   const adapterInfo = gl.getExtension('WEBGL_debug_renderer_info');
   const adapter = adapterInfo ? gl.getParameter(adapterInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   const software = !isThumbnail && (forceSoftware || usesSoftwareWebGL(adapter));
-  renderer.setPixelRatio(renderPixelRatio(1, 1, window.devicePixelRatio, software, false));
 
   const scene = new Scene();
   if (isThumbnail)
@@ -177,30 +176,51 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     cancelAnimationFrame(raf);
     cancelAnimationFrame(readinessFrame);
     raf = readinessFrame = lastTime = 0;
+    fps?.idle();
   }
 
   function visibilityChanged() {
     if (!paneVisible || document.hidden) cancelFrames();
-    else requestRender();
+    else {
+      resize();
+      requestRender();
+    }
   }
 
-  function resize() {
+  function syncDrawingBuffer() {
     const w = container.clientWidth;
     const h = container.clientHeight;
-    if (!w || !h || (w === viewportWidth && h === viewportHeight)) return;
+    const ratio = renderPixelRatio(window.devicePixelRatio, isThumbnail);
+    const sizeChanged = w !== viewportWidth || h !== viewportHeight;
+    if (!w || !h || (!sizeChanged && ratio === renderer.getPixelRatio())) return false;
     viewportWidth = w;
     viewportHeight = h;
-    renderer.setSize(w, h, false);
-    if (view && camera.aspect !== w / h) view.reframe(w / h);
-    else {
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+    renderer.setDrawingBufferSize(w, h, ratio);
+    if (camera.aspect !== w / h) {
+      if (view) view.reframe(w / h);
+      else {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
     }
-    requestRender();
+    return true;
+  }
+  function resize() {
+    if (syncDrawingBuffer()) requestRender();
+  }
+  function watchPixelRatio() {
+    // 跨屏幕时 CSS 尺寸可能不变，需单独监听设备像素比。
+    window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      .addEventListener('change', watchPixelRatio, { once: true, signal });
+    resize();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(container);
-  resize();
+  if (isThumbnail) resize();
+  else {
+    window.addEventListener('resize', resize, { signal });
+    watchPixelRatio();
+  }
 
   window.__frames = 0;
   function tick(timestamp) {
@@ -216,12 +236,11 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     redraw = false;
     updating = true;
     try {
+      if (renderer.getPixelRatio() !== (window.devicePixelRatio || 1)) syncDrawingBuffer();
       if (player?.playing) { player.update(delta); timeline.update(); }
       const flying = handle.flight(delta);
       view.update(timestamp, delta);
       const continuous = flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil;
-      const ratio = renderPixelRatio(viewportWidth, viewportHeight, window.devicePixelRatio, software, continuous || handle.isNavigating);
-      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
       const lens = view.renderCamera();
       environment.update(controls.target, controls.getDistance());
       renderer.render(scene, lens);
@@ -242,7 +261,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
           report('preview-ready');
         });
       }
-      fps.frame();
+      fps.frame(timestamp, continuous);
       if (continuous) queueFrame();
       else lastTime = 0;
     } catch (error) {
@@ -270,7 +289,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     redraw = false;
     disposeToolbar?.();
     timeline?.dispose();
-    fps?.dispose();
+    if (!preserveFrame || still.hidden) fps?.dispose();
     player?.dispose();
     drag?.dispose();
     handle?.dispose();
@@ -374,7 +393,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
 
   function bindModelView(box, animations, modelSignal) {
     controls.enabled = true;
-    fps = createFrameRateMeter(container.querySelector('#viewport-fps'));
+    fps = createFrameRateMeter(container.querySelector('#viewport-fps'), software);
     view.setAutoRotate(autoRotate);
     environment = createSceneEnvironment(scene, box);
     gizmo = createOrientationGizmo({ canvas, container, view, onChange: requestRender });

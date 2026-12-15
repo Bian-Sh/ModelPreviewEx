@@ -80,8 +80,13 @@
         <input id="clip-time" type="range" min="0" max="0" step="any" aria-label="动画时间轴" title="拖动以查看姿势" disabled />
         <output for="clip-time">0.00 / 0.00</output>
       </div>
-      <div id="viewport-fps" aria-label="渲染帧率" hidden>0 FPS</div>
-      <div id="scale-notice" role="status"></div>
+      <div id="viewport-status">
+        <div id="scale-notice" role="status"></div>
+        <div id="viewport-fps" role="group" aria-label="渲染状态" hidden>
+          <span id="viewport-frame-count">静止</span>
+          <span id="viewport-render-backend" hidden>软件渲染</span>
+        </div>
+      </div>
       <span id="drag-cursor" aria-hidden="true" hidden><svg viewBox="0 0 16 20"><path d="M1 1l0 15 4-4 3 6 3-1-3-6h6z"/></svg></span>
       <div id="loading" role="status">正在初始化 3D 渲染器…</div>
       <div id="error" role="status"></div>

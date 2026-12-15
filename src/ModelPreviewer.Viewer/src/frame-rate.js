@@ -1,16 +1,35 @@
-export function createFrameRateMeter(output) {
+export function createFrameRateMeter(output, software) {
+  const count = output.querySelector('#viewport-frame-count');
+  output.querySelector('#viewport-render-backend').hidden = !software;
+  let sample = null;
   let frames = 0;
-  let sample = performance.now();
-  const timer = setInterval(() => {
-    const now = performance.now();
-    const text = `${Math.round(frames * 1000 / Math.max(1, now - sample))} FPS`;
-    if (output.textContent !== text) output.textContent = text;
-    sample = now;
+  function show(text) {
+    if (count.textContent !== text) count.textContent = text;
+  }
+  function idle() {
+    sample = null;
     frames = 0;
-  }, 600);
+    show('静止');
+  }
+  idle();
   output.hidden = false;
   return {
-    frame() { frames++; },
-    dispose() { clearInterval(timer); output.hidden = true; },
+    frame(timestamp, continuous) {
+      if (!continuous) { idle(); return; }
+      if (sample === null) {
+        sample = timestamp;
+        show('计帧中');
+        return;
+      }
+      frames++;
+      const elapsed = timestamp - sample;
+      if (elapsed >= 600) {
+        show(`${Math.round(frames * 1000 / elapsed)} FPS`);
+        sample = timestamp;
+        frames = 0;
+      }
+    },
+    idle,
+    dispose() { output.hidden = true; },
   };
 }

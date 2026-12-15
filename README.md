@@ -1,6 +1,6 @@
 # ModelPreviewEx
 
-**在 Windows 11 文件资源管理器里直接查看 3D 模型。** 先在文件列表里通过缩略图挑选资产，再到右侧预览窗格检查材质、网格和动画。不用启动 Blender、Unity 或其他 3D 软件，也不会修改源文件。
+**在 Windows 11 文件资源管理器里直接查看 3D 模型。** 先在文件列表里通过缩略图挑选资产，再到右侧预览窗格检查材质、网格和动画。不用启动 Blender或其他 3D 软件，也不会修改源文件。
 
 [下载 Windows x64 安装包](https://github.com/Bian-Sh/ModelPreviewEx/releases) · [安装与使用](#安装与使用) · [支持格式](#支持格式)
 

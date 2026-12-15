@@ -42,7 +42,10 @@ installer/assets/
 docs/superpowers/
 
 # ----- 本地工具配置和验收记录 -----
-/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/modelpreviewex-release/
 /.amazonq/
 /.claude/
 /.codebuddy/
@@ -64,6 +67,9 @@ docs/superpowers/
 
 # >>> Comet managed project state >>>
 /.comet/
+!/.comet/
+/.comet/*
+!/.comet/config.yaml
 .comet-archive-staging/
 .*.comet-archive-cas-*
 .*.comet-runtime-migration.json*

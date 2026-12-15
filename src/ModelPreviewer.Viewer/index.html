@@ -85,10 +85,10 @@
         <div id="viewport-fps" class="overlay" role="group" aria-label="渲染状态" hidden>
           <span id="viewport-frame-count">渲染暂停</span>
           <div id="viewport-render-backend-group">
-            <button id="viewport-render-backend" type="button" disabled>硬件优先</button>
-            <button id="viewport-render-backend-toggle" type="button" aria-label="选择渲染模式" title="选择渲染模式"
-              aria-controls="viewport-render-backend-menu" aria-expanded="false" aria-haspopup="menu" hidden>
-              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 5 3 3 3-3"/></svg>
+            <button id="viewport-render-backend" type="button" disabled
+              aria-controls="viewport-render-backend-menu" aria-expanded="false" aria-haspopup="menu">
+              <span class="render-backend-label">硬件优先</span>
+              <span class="render-backend-arrow" aria-hidden="true" hidden><svg viewBox="0 0 12 12"><path d="m3 5 3 3 3-3"/></svg></span>
             </button>
             <div id="viewport-render-backend-menu" class="overlay options-panel" role="menu" aria-label="渲染模式" hidden>
               <button type="button" role="menuitemradio" aria-checked="false" data-backend="hardware">硬件渲染</button>

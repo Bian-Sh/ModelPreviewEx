@@ -321,7 +321,7 @@ async function verifySoftwareResolution() {
       const size = () => canvas.evaluate((element) => [element.width, element.height, element.clientWidth, element.clientHeight]);
       const frameCount = preview.locator('#viewport-frame-count');
       const backend = preview.locator('#viewport-render-backend');
-      const menuToggle = preview.locator('#viewport-render-backend-toggle');
+      const arrow = backend.locator('.render-backend-arrow');
       const menu = preview.locator('#viewport-render-backend-menu');
       const countRequests = () => preview.evaluate(() => window.previewEvents.filter((event) => event.type === 'preview-renderer-mode').length);
       const pressRotate = () => preview.evaluate(() => document.querySelector('#auto-rotate').click());
@@ -332,14 +332,16 @@ async function verifySoftwareResolution() {
       };
       await select(1, 'animated-fbx.fbx');
       assert.deepEqual(await size(), [width * dpi, height * dpi, width, height]);
-      assert.equal(await backend.textContent(), '软件渲染');
+      assert.equal((await backend.textContent()).trim(), '软件渲染');
       assert(await backend.isVisible());
       const statusBounds = await preview.locator('#viewport-fps').boundingBox();
       const timelineBounds = await preview.locator('#animation-preview').boundingBox();
       assert(statusBounds.x >= 0 && statusBounds.x + statusBounds.width <= width);
       assert(statusBounds.y + statusBounds.height <= timelineBounds.y);
-      await menuToggle.press('Enter');
+      await backend.click();
+      assert.equal(await countRequests(), 0, '点击后端文字不应直接切换模式');
       assert(await menu.isVisible());
+      assert.equal(await backend.getAttribute('aria-expanded'), 'true');
       const menuBounds = await menu.boundingBox();
       assert(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= width);
       assert(menuBounds.y + menuBounds.height <= statusBounds.y);
@@ -349,11 +351,23 @@ async function verifySoftwareResolution() {
       await preview.screenshot({ path: join(output, `viewer-backend-menu-${width}.png`) });
       await choices.nth(1).press('Escape');
       assert(await menu.isHidden());
-      assert(await menuToggle.evaluate((element) => element === document.activeElement));
-      await menuToggle.click();
+      assert.equal(await backend.getAttribute('aria-expanded'), 'false');
+      assert(await backend.evaluate((element) => element === document.activeElement));
+      const arrowBounds = await arrow.boundingBox();
+      const iconBounds = await arrow.locator('svg').boundingBox();
+      assert.equal(iconBounds.x - arrowBounds.x, 2);
+      assert.equal(arrowBounds.x + arrowBounds.width - iconBounds.x - iconBounds.width, 2);
+      await preview.mouse.click(arrowBounds.x + arrowBounds.width / 2, arrowBounds.y + arrowBounds.height / 2);
+      assert(await menu.isVisible());
+      assert.equal(await countRequests(), 0, '点击箭头不应直接切换模式');
       await choices.nth(1).click();
+      assert(await menu.isHidden());
       assert.equal(await countRequests(), 0);
-      await menuToggle.click();
+      await backend.press('Enter');
+      assert(await menu.isVisible());
+      await backend.click();
+      assert(await menu.isHidden());
+      await backend.click();
       await preview.mouse.click(width / 2, height / 2);
       assert(await menu.isHidden());
 
@@ -415,16 +429,18 @@ async function verifySoftwareResolution() {
       await emulateDpi(dpi);
       await preview.waitForFunction((target) => document.querySelector('#canvas').width === target, resized * dpi);
       assert.deepEqual(await size(), [resized * dpi, height * dpi, resized, height]);
-      if (dpi === 1) await backend.click();
-      else {
-        await menuToggle.press('ArrowDown');
+      if (dpi === 1) {
+        await backend.click();
+        await choices.nth(0).click();
+      } else {
+        await backend.press('ArrowDown');
         await choices.nth(1).press('ArrowUp');
         assert(await choices.nth(0).evaluate((element) => element === document.activeElement));
         await choices.nth(0).press('Enter');
       }
       assert(await backend.isDisabled());
-      assert(await menuToggle.isDisabled());
       await backend.evaluate((button) => button.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      assert(await menu.isHidden());
       assert.equal(await countRequests(), 1);
       assert.equal(await preview.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-renderer-mode').software), false);
       console.log(`软件预览 ${width}×${height} @ ${dpi}×：绘制和显示缓冲均为 ${native}，动画采样 ${movingFps}；重绘后随 DPI 更新。`);

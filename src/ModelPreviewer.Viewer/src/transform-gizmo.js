@@ -12,6 +12,7 @@ const NEUTRAL = 0xd8d8d8;
 const SELECTED = new Color(0xffcf54);
 const AXIS_NAMES = ['X', 'Y', 'Z'];
 const TOOL_SIZE = { move: 90, rotate: 58, scale: 62 };
+const RING_RADIUS = 0.85;
 const PLANE_SIDE = 0.235;
 const PLANE_BORDER = 0.018;
 const PLANE_OFFSET = 0.135;
@@ -29,7 +30,7 @@ function shadeCap(geometry) {
   return geometry;
 }
 
-export function createTransformGizmo(canvas, view) {
+export function createTransformGizmo(canvas, view, scaleAxis) {
   const scene = new Scene();
   const root = new Group();
   const ray = new Raycaster();
@@ -66,19 +67,17 @@ export function createTransformGizmo(canvas, view) {
     return target;
   }
 
-  for (const [index, axis] of [...WORLD_AXES, null].entries()) {
-    const radius = axis ? 0.85 : 1.03;
-    const item = entry('rotate', 'ring', index, AXIS_COLORS[index] ?? NEUTRAL, `${AXIS_NAMES[index] ?? '屏幕'} 轴旋转`, axis ? 0.92 : 0.72);
-    mesh(item.group, new TorusGeometry(radius, 0.020, 6, 80), item.material);
-    addTarget(item, new TorusGeometry(radius, 0.074, 6, 48));
-    if (axis) item.group.quaternion.setFromUnitVectors(BACK, axis);
-    else mesh(item.group, new SphereGeometry(0.035, 8, 6), new MeshBasicMaterial({ color: 0xe5e5e5 }));
+  for (const [index, axis] of WORLD_AXES.entries()) {
+    const item = entry('rotate', 'ring', index, AXIS_COLORS[index], `${AXIS_NAMES[index]} 轴旋转`, 0.92);
+    mesh(item.group, new TorusGeometry(RING_RADIUS, 0.020, 6, 80), item.material);
+    addTarget(item, new TorusGeometry(RING_RADIUS, 0.074, 6, 48));
+    item.group.quaternion.setFromUnitVectors(BACK, axis);
   }
 
   for (const [index, axis] of WORLD_AXES.entries()) {
     for (const tool of ['move', 'scale']) {
       const moving = tool === 'move';
-      const item = entry(tool, moving ? 'axis' : 'dolly', index, AXIS_COLORS[index], `${AXIS_NAMES[index]} 轴${moving ? '平移' : '缩放'}`);
+      const item = entry(tool, moving ? 'axis' : 'scale', index, AXIS_COLORS[index], `${AXIS_NAMES[index]} 轴${moving ? '平移' : '缩放'}`);
       const length = moving ? 0.79 : 0.94;
       const shaftRadius = moving ? 0.015 : 0.019;
       const hitRadius = moving ? 0.045 : 0.066;
@@ -127,8 +126,7 @@ export function createTransformGizmo(canvas, view) {
       for (const item of items) {
         item.group.visible = tool === activeTool;
         if (!item.group.visible) continue;
-        if (!item.axis && item.kind === 'ring') item.group.quaternion.copy(camera.quaternion);
-        else if (item.kind === 'plane') {
+        if (item.kind === 'plane') {
           item.group.visible = Math.abs(item.axis.dot(eye)) > 0.14;
           item.group.position.copy(item.axes[0]).multiplyScalar(eye.dot(item.axes[0]) < 0 ? -PLANE_OFFSET : PLANE_OFFSET)
             .addScaledVector(item.axes[1], eye.dot(item.axes[1]) < 0 ? -PLANE_OFFSET : PLANE_OFFSET);
@@ -151,10 +149,14 @@ export function createTransformGizmo(canvas, view) {
     return true;
   }
 
-  function projectAxis(axis, camera) {
-    const start = view.pivot.clone().project(camera);
-    const end = view.pivot.clone().addScaledVector(axis, root.scale.x * 0.25).project(camera);
+  function projectDirection(origin, delta, camera) {
+    const start = origin.clone().project(camera);
+    const end = origin.clone().add(delta).project(camera);
     return new Vector2((end.x - start.x) * canvas.clientWidth / 2, (start.y - end.y) * canvas.clientHeight / 2);
+  }
+
+  function projectAxis(axis, camera) {
+    return projectDirection(view.pivot, axis.clone().multiplyScalar(root.scale.x * 0.25), camera);
   }
 
   return {
@@ -163,17 +165,28 @@ export function createTransformGizmo(canvas, view) {
       if (!root.visible) return null;
       ray.setFromCamera(canvasPoint(canvas, event), camera);
       const visible = tools[activeTool].filter((item) => item.group.visible);
-      const hit = ray.intersectObjects(visible.flatMap((item) => item.targets), false)[0];
-      return hit ? visible.find((item) => item.targets.includes(hit.object)) : null;
+      const hits = ray.intersectObjects(visible.flatMap((item) => item.targets), false);
+      const hit = hits.find(({ object }) => object === uniform.targets[0]) ?? hits[0];
+      return hit ? { item: visible.find((item) => item.targets.includes(hit.object)), point: hit.point } : null;
     },
-    grip(item, camera) {
+    grip({ item, point }, camera) {
       if (item.kind === 'free') return (dx, dy) => view.panPixels(dx, dy);
-      if (!item.axis) return (dx, dy) => view.dollyPixels(dy - dx);
-      if (item.kind === 'axis' || item.kind === 'dolly') {
+      if (item.kind === 'dolly') return (dx, dy) => view.dollyPixels(dy - dx);
+      if (item.kind === 'ring') {
+        const { axis } = item;
+        const radial = point.clone().sub(view.pivot);
+        radial.addScaledVector(axis, -radial.dot(axis)).setLength(root.scale.x * RING_RADIUS);
+        const tangent = new Vector3().crossVectors(axis, radial).multiplyScalar(0.1);
+        const onScreen = projectDirection(radial.add(view.pivot), tangent, camera);
+        // 环几乎侧对相机时，抓点切线可能指向视线，改用环在屏幕上的长轴。
+        const direction = (onScreen.lengthSq() >= 1 ? onScreen : projectAxis(tangent.crossVectors(axis, eye), camera)).normalize();
+        return (dx, dy) => view.rotateAround(axis, -(dx * direction.x + dy * direction.y) / 48);
+      }
+      if (item.kind === 'axis' || item.kind === 'scale') {
         const onScreen = projectAxis(item.axis, camera);
         const length = onScreen.length();
         const direction = onScreen.normalize();
-        if (item.kind === 'dolly') return (dx, dy) => view.dollyPixels(-(dx * direction.x + dy * direction.y));
+        if (item.kind === 'scale') return (dx, dy) => scaleAxis(item.index, dx * direction.x + dy * direction.y);
         const movement = new Vector3();
         const scale = -root.scale.x * 0.25 / Math.max(4, length);
         return (dx, dy) => view.translateCamera(movement.copy(item.axis).multiplyScalar((dx * direction.x + dy * direction.y) * scale));

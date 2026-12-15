@@ -9,6 +9,7 @@ import { createOrientationGizmo } from './orientation-gizmo.js';
 import { createSceneEnvironment } from './scene-environment.js';
 import { createAnimationPlayer, bindAnimationPreview } from './animation-preview.js';
 import { createPivotHandle } from './pivot-handle.js';
+import { createPreviewScale } from './preview-scale.js';
 import { createContinuousDrag } from './continuous-drag.js';
 import { createFrameRateMeter } from './frame-rate.js';
 import { applyRenderMode, disposeModel } from './render-modes.js';
@@ -18,6 +19,7 @@ import { loadModel } from './model-loader.js';
 import { signalThumbnailReady } from './thumbnail.js';
 
 const AUTO_ROTATE_FRAME_MS = 1000 / 30;
+const SCALE_NOTICE_MS = 2200;
 
 // Reports viewer events to the WebView2 host (chrome.webview), when running
 // inside the shell. No-op in a plain browser. Used for diagnostics: the host
@@ -60,6 +62,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   const isThumbnail = params.mode === 'thumbnail';
   const loading = container.querySelector('#loading');
   const still = container.querySelector('#preview-still');
+  const scaleNotice = container.querySelector('#scale-notice');
   if (isThumbnail) loading.hidden = true;
   const renderer = new WebGLRenderer({
     canvas, antialias: true, preserveDrawingBuffer: true, alpha: isThumbnail, logarithmicDepthBuffer: !isThumbnail,
@@ -101,6 +104,9 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   const { padding } = preferences;
   let autoRotate = preferences.autoRotate;
   let modelRoot = null;
+  let previewScale = null;
+  let scaleNoticeTimer = 0;
+  let scaleNotified = false;
   let player = null;
   let timeline = null;
   let environment = null;
@@ -146,6 +152,20 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   function requestRender() {
     redraw = true;
     queueFrame();
+  }
+
+  function clearScaleNotice() {
+    if (!scaleNoticeTimer) return;
+    clearTimeout(scaleNoticeTimer);
+    scaleNoticeTimer = 0;
+    scaleNotice.textContent = '';
+  }
+
+  function showScaleNotice() {
+    if (scaleNotified) return;
+    scaleNotified = true;
+    scaleNotice.textContent = '仅预览，不改源文件';
+    scaleNoticeTimer = setTimeout(clearScaleNotice, SCALE_NOTICE_MS);
   }
 
   function controlsChanged() {
@@ -234,6 +254,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   }
 
   function releaseModel(preserveFrame = true) {
+    clearScaleNotice();
     if (!isThumbnail && preserveFrame && hasFrame && still.hidden) {
       still.width = canvas.width;
       still.height = canvas.height;
@@ -257,10 +278,9 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     view?.dispose();
     controls.autoRotate = false;
     controls.enabled = false;
-    if (modelRoot) {
-      scene.remove(modelRoot);
-      disposeModel(modelRoot);
-    }
+    if (modelRoot) disposeModel(modelRoot);
+    previewScale?.group.removeFromParent();
+    previewScale = null;
     environment?.dispose();
     disposeToolbar = timeline = fps = player = drag = handle = gizmo = view = modelRoot = environment = null;
     container.querySelector('#toolbar').hidden = true;
@@ -317,7 +337,6 @@ export async function startViewer({ canvas, container, params, hostBridge, force
         window.__viewerStatus = 'preparing';
         showPhase('preview-preparing', '正在准备 3D 场景…');
       }
-      scene.add(modelRoot);
       const box = new Box3().setFromObject(modelRoot);
       if (box.isEmpty() || ![...box.min, ...box.max].every(Number.isFinite)) throw new Error('模型没有可预览的几何。');
       const boxSize = new Vector3();
@@ -330,12 +349,15 @@ export async function startViewer({ canvas, container, params, hostBridge, force
         '|dist=' + distance.toPrecision(4) + '|verts=' + vertices + '|animations=' + animations.length;
       report('loaded', { size: boxSize.toArray(), distance, vertices, animations: animations.length });
       if (isThumbnail) {
+        scene.add(modelRoot);
         if (!lost) {
           renderer.render(scene, camera);
           signalThumbnailReady();
         }
         window.__viewerStatus = status;
       } else {
+        previewScale = createPreviewScale(modelRoot, box);
+        scene.add(previewScale.group);
         bindModelView(box, animations, modelLoad.signal);
         window.__viewerStatus = 'rendering';
         showPhase('preview-rendering', '正在渲染首帧…');
@@ -357,15 +379,23 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     environment = createSceneEnvironment(scene, box);
     gizmo = createOrientationGizmo({ canvas, container, view, onChange: requestRender });
     drag = createContinuousDrag(canvas, container.querySelector('#drag-cursor'));
-    handle = createPivotHandle({ canvas, model: modelRoot, box, view, drag, requestRender, onPivot(kind, point) {
-      report('pivot', { kind, point: point.toArray() });
-    } });
+    handle = createPivotHandle({
+      canvas, model: modelRoot, box, view, drag, requestRender,
+      scaleAxis(index, pixels) {
+        if (!previewScale.alongAxis(index, pixels, view.pivot)) return;
+        view.updateBounds();
+        showScaleNotice();
+      },
+      onPivot(kind, point) { report('pivot', { kind, point: point.toArray() }); },
+    });
     if (animations.length) {
       player = createAnimationPlayer(modelRoot, animations);
       timeline = bindAnimationPreview(container, animations, player, requestRender);
     }
     function frameModel(resetDirection) {
       handle.reset();
+      previewScale.reset();
+      view.updateBounds();
       if (resetDirection) view.reset();
       else view.frame();
       requestRender();

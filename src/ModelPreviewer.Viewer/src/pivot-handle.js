@@ -1,17 +1,12 @@
-import { Plane, Raycaster, Vector2, Vector3 } from 'three';
 import { canvasPoint, meshCentroid, pickMeshPoint } from './mesh-pivot.js';
 import { createTransformGizmo } from './transform-gizmo.js';
 
-const BACK = new Vector3(0, 0, 1);
 const DRAG_DISTANCE = 5;
 const DOUBLE_CLICK_DELAY = 450;
 
-export function createPivotHandle({ canvas, model, box, view, drag, requestRender, onPivot }) {
-  const gizmo = createTransformGizmo(canvas, view);
+export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, requestRender, onPivot }) {
+  const gizmo = createTransformGizmo(canvas, view, scaleAxis);
 
-  const ray = new Raycaster();
-  const plane = new Plane();
-  const normal = new Vector3();
   const abort = new AbortController();
   const { signal } = abort;
   const listen = (event, handler) => canvas.addEventListener(event, handler, { capture: true, signal });
@@ -27,13 +22,6 @@ export function createPivotHandle({ canvas, model, box, view, drag, requestRende
     if (changed) requestRender();
   }
 
-  function onRingPlane(event, camera, axis) {
-    ray.setFromCamera(canvasPoint(canvas, event), camera);
-    plane.setFromNormalAndCoplanarPoint(axis, view.pivot);
-    const point = ray.ray.intersectPlane(plane, new Vector3());
-    return point?.sub(view.pivot).normalize() ?? null;
-  }
-
   function commit(point, kind) {
     if (point && view.setPivot(point)) {
       highlight(null, null);
@@ -45,19 +33,6 @@ export function createPivotHandle({ canvas, model, box, view, drag, requestRende
   function clearPending() {
     clearTimeout(pendingTimer);
     pending = null;
-  }
-
-  function tangent(event, camera, axis) {
-    const radial = onRingPlane(event, camera, axis);
-    if (radial) {
-      const direction = new Vector3().crossVectors(axis, radial);
-      const step = camera.position.distanceTo(view.pivot) * 0.05;
-      const before = radial.clone().multiplyScalar(step).add(view.pivot).project(camera);
-      const after = radial.addScaledVector(direction, 0.1).multiplyScalar(step).add(view.pivot).project(camera);
-      const onScreen = new Vector2((after.x - before.x) * canvas.clientWidth, (before.y - after.y) * canvas.clientHeight);
-      if (onScreen.lengthSq() > 1e-8) return onScreen.normalize();
-    }
-    return new Vector2(1, 0);
   }
 
   function finishGesture() {
@@ -88,20 +63,16 @@ export function createPivotHandle({ canvas, model, box, view, drag, requestRende
     canvas.focus({ preventScroll: true });
     const camera = view.renderCamera();
     const primary = event.button === 0 && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
-    const handle = primary ? gizmo.pick(event, camera) : null;
+    const hit = primary ? gizmo.pick(event, camera) : null;
+    const handle = hit?.item;
     const mode = event.button === 2 ? (event.altKey ? 'dolly' : view.isOrthographic ? 'pan' : 'fly') :
       event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey ? 'pan' : 'orbit';
     gesture = { pointer: event.pointerId, start: event, handle, mode, primary, dragging: false };
-    if (!primary) clearPending();
+    if (!primary || handle) clearPending();
     view.beginManual();
     if (handle) {
       highlight(handle, handle);
-      if (handle.kind === 'ring') {
-        normal.copy(handle.axis ?? BACK);
-        if (!handle.axis) normal.applyQuaternion(camera.quaternion);
-        const grip = tangent(event, camera, normal);
-        gesture.grip = (dx, dy) => view.rotateAround(handle.axis, -(dx * grip.x + dy * grip.y) / 48);
-      } else gesture.grip = gizmo.grip(handle, camera);
+      gesture.grip = gizmo.grip(hit, camera);
     }
     if (event.button !== 0 || !primary) startDrag(event);
     else canvas.setPointerCapture(event.pointerId);
@@ -111,7 +82,7 @@ export function createPivotHandle({ canvas, model, box, view, drag, requestRende
 
   listen('pointermove', (event) => {
     if (!gesture || gesture.pointer !== event.pointerId) {
-      if (!event.buttons) highlight(gizmo.pick(event, view.renderCamera()));
+      if (!event.buttons) highlight(gizmo.pick(event, view.renderCamera())?.item ?? null);
       return;
     }
     const start = gesture.start;

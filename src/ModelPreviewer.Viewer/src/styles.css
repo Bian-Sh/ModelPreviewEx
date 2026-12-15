@@ -62,8 +62,11 @@ summary::-webkit-details-marker { display: none; }
 #animation-preview output { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; font: 10px/1.3 ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
 #clip-play[aria-pressed="false"] .clip-pause-icon, #clip-play[aria-pressed="true"] .clip-play-icon { display: none; }
 #animation-preview :disabled { opacity: 0.55; cursor: default; }
-#viewport-fps { position: absolute; z-index: 1; right: var(--edge); bottom: var(--edge); padding: 2px 5px; color: #f0f0f0; background: rgba(32, 32, 32, 0.72); border-radius: 2px; font: 11px/1.4 ui-monospace, monospace; pointer-events: none; }
-#animation-preview:not([hidden]) ~ #viewport-fps { bottom: calc(var(--edge) + 40px); }
+:is(#viewport-fps, #scale-notice) { position: absolute; z-index: 1; bottom: var(--edge); pointer-events: none; }
+:is(#viewport-fps, #scale-notice:not(:empty)) { padding: 2px 5px; color: #f0f0f0; background: rgba(32, 32, 32, 0.72); border-radius: 2px; }
+#viewport-fps { right: var(--edge); font: 11px/1.4 ui-monospace, monospace; }
+#scale-notice { left: var(--edge); max-width: calc(100% - 2 * var(--edge) - 62px); font-size: 11px; overflow-wrap: anywhere; }
+#animation-preview:not([hidden]) ~ :is(#viewport-fps, #scale-notice) { bottom: calc(var(--edge) + 40px); }
 #drag-cursor { position: absolute; z-index: 5; left: 0; top: 0; width: 16px; height: 20px; pointer-events: none; }
 #drag-cursor svg { display: block; width: 100%; height: 100%; fill: #222; stroke: #fff; stroke-width: 1.15; overflow: visible; }
 #loading {
@@ -84,7 +87,8 @@ summary::-webkit-details-marker { display: none; }
   #clip-select { grid-area: 1 / 2 / 2 / 4; }
   #clip-time { grid-area: 2 / 1 / 3 / 3; height: 17px; }
   #animation-preview output { grid-area: 2 / 3; font-size: 9px; }
-  #animation-preview:not([hidden]) ~ #viewport-fps { bottom: calc(var(--edge) + 52px); }
+  #scale-notice { font-size: 10px; }
+  #animation-preview:not([hidden]) ~ :is(#viewport-fps, #scale-notice) { bottom: calc(var(--edge) + 52px); }
 }
 @media (max-width: 322px) { #toolbar { max-width: calc(100% - var(--gizmo) - 2 * var(--edge)); } }
 @media (max-width: 207px) { #toolbar { max-width: 110px; } }

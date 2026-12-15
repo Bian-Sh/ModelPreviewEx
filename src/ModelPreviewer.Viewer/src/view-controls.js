@@ -11,7 +11,7 @@ const UP = new Vector3(0, 1, 0);
 export function createViewControls(camera, controls, box, initialPadding) {
   const center = box.getCenter(new Vector3());
   const halfSize = box.getSize(new Vector3()).multiplyScalar(0.5);
-  const radius = halfSize.length() || 1e-6;
+  let radius = halfSize.length() || 1e-6;
   const offset = new Vector3();
   const cameraOffset = new Vector3();
   const freeDirection = DEFAULT_DIRECTION.clone();
@@ -32,6 +32,7 @@ export function createViewControls(camera, controls, box, initialPadding) {
   let isOrthographic = false;
   let manual = false;
   let roll = 0;
+  let freeRoll = 0;
   const pivot = center.clone();
   let looking = false;
 
@@ -44,8 +45,10 @@ export function createViewControls(camera, controls, box, initialPadding) {
     return computeFraming(box, { fovDegrees: camera.fov, aspect, padding: value, direction });
   }
 
-  function updateDepth() {
-    const direction = offset.subVectors(camera.position, controls.target).normalize();
+  function updateDepth(preserveDistance = true) {
+    const direction = offset.subVectors(camera.position, controls.target);
+    const distance = direction.length();
+    direction.divideScalar(distance || 1);
     const depth = cameraOffset.subVectors(camera.position, center).dot(direction);
     const extent = halfDepth(halfSize, direction);
     const nominalNear = Math.min(PREVIEW_NEAR, radius * 0.02);
@@ -57,19 +60,29 @@ export function createViewControls(camera, controls, box, initialPadding) {
       camera.updateProjectionMatrix();
     }
     const panDepth = cameraOffset.subVectors(controls.target, center).dot(direction);
-    controls.minDistance = Math.max(radius * 0.005, extent - panDepth + radius * 0.005);
+    const minDistance = Math.max(radius * 0.005, extent - panDepth + radius * 0.005);
+    controls.minDistance = preserveDistance ? Math.min(minDistance, distance) : minDistance;
   }
 
   function place(direction, distance, frameDistance) {
     controls.maxDistance = frameDistance * 40;
     camera.position.copy(controls.target).addScaledVector(direction, distance);
-    updateDepth();
+    updateDepth(false);
     controls.update(0);
     updateDepth();
   }
 
   function currentDirection() {
     return new Vector3().subVectors(camera.position, controls.target).normalize();
+  }
+
+  function updateBounds() {
+    box.getCenter(center);
+    box.getSize(halfSize).multiplyScalar(0.5);
+    radius = halfSize.length() || 1e-6;
+    controls.maxTargetRadius = radius * 12;
+    controls.maxDistance = Math.max(controls.getDistance(), fit(currentDirection()).distance * 40);
+    updateDepth();
   }
 
   function flushDamping() {
@@ -91,7 +104,7 @@ export function createViewControls(camera, controls, box, initialPadding) {
     pivot.copy(center);
     looking = false;
     screenOffset.set(0, 0);
-    roll = 0;
+    roll = freeRoll = 0;
     controls.target.copy(center);
     const framing = fit(direction);
     place(direction, framing.distance, framing.distance);
@@ -114,13 +127,18 @@ export function createViewControls(camera, controls, box, initialPadding) {
     if (!transition && name === orientation) return;
     flushDamping();
     const from = currentDirection();
-    if (orientation === 'free' && !transition) freeDirection.copy(from);
+    if (orientation === 'free' && !transition) {
+      freeDirection.copy(from);
+      freeRoll = roll;
+    }
     const to = name === 'free' ? freeDirection.clone() : directionForView(name);
     if (Math.abs(to.y) === 1) to.set(0, to.y, 1e-6).normalize();
+    const rollDelta = (name === 'free' ? freeRoll : 0) - roll;
     orientation = name;
     transition = {
       start, from, to, rotation: new Quaternion().setFromUnitVectors(from, to),
       ratio: controls.getDistance() / fit(from).distance,
+      roll, rollDelta: Math.atan2(Math.sin(rollDelta), Math.cos(rollDelta)),
     };
     syncAutoRotate();
   }
@@ -222,6 +240,7 @@ export function createViewControls(camera, controls, box, initialPadding) {
       const direction = progress >= 1 ? transition.to : transition.from.clone()
         .applyQuaternion(turn.slerpQuaternions(identity, transition.rotation, eased));
       const frame = fit(direction);
+      roll = transition.roll + transition.rollDelta * eased;
       place(direction, frame.distance * transition.ratio, frame.distance);
       if (progress >= 1) {
         transition = null;
@@ -244,7 +263,7 @@ export function createViewControls(camera, controls, box, initialPadding) {
   return {
     reset() { reset(); controls.cursor.copy(center); },
     frame() { frame(); controls.cursor.copy(center); },
-    reframe, update, selectOrientation, renderCamera, setPivot, translateCamera,
+    reframe, update, updateBounds, selectOrientation, renderCamera, setPivot, translateCamera,
     get isOrthographic() { return isOrthographic; },
     get pivot() { return pivot; },
     toggleProjection() { isOrthographic = !isOrthographic; },
@@ -259,7 +278,9 @@ export function createViewControls(camera, controls, box, initialPadding) {
       updateDepth();
     },
     panPixels(dx, dy) {
-      controls.pan(dx, dy);
+      const cos = Math.cos(roll);
+      const sin = Math.sin(roll);
+      controls.pan(dx * cos + dy * sin, dy * cos - dx * sin);
       keepPivotOnPan();
       updateDepth();
     },
@@ -284,11 +305,12 @@ export function createViewControls(camera, controls, box, initialPadding) {
     rotateAround(axis, angle) {
       if (looking && !setPivot(pivot)) return;
       orientation = 'free';
-      if (!axis) roll += angle;
-      else {
-        const direction = currentDirection().applyAxisAngle(axis, angle);
-        place(direction, controls.getDistance(), fit(direction).distance);
-      }
+      const rotated = visibleQuaternion(turn).premultiply(spin.setFromAxisAngle(axis, angle));
+      const direction = SCREEN_BACK.clone().applyQuaternion(rotated);
+      place(direction, controls.getDistance(), fit(direction).distance);
+      // OrbitControls 会重建世界 Y 向上的姿态，保留两者之间绕视线的差值。
+      rotated.premultiply(spin.copy(camera.quaternion).invert());
+      roll = 2 * Math.atan2(rotated.z, rotated.w);
     },
     dispose: () => controls.removeEventListener('start', interrupt),
     get orientation() { return orientation; },

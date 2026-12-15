@@ -1,4 +1,4 @@
-import { Box3, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeFraming, DEFAULT_DIRECTION } from '../src/camera-framing.js';
 import { createViewControls, ORIENTATION_DURATION, PREVIEW_NEAR } from '../src/view-controls.js';
@@ -105,6 +105,48 @@ test('changing pivot preserves the image and keeps the picked pixel fixed during
   expect(rotated.x).toBeCloseTo(pixel.x, 9);
   expect(rotated.y).toBeCloseTo(pixel.y, 9);
   expect(view.pivot.toArray()).toEqual(pivot.toArray());
+});
+
+test.each([
+  ['X', 'front', [1, 0, 0]],
+  ['Y', 'front', [0, 1, 0]],
+  ['Z', 'right', [0, 0, 1]],
+  ['Z（正对转轴）', 'front', [0, 0, 1]],
+])('%s 环可连续转过整圈，且经过相机极点时不翻转', (_name, startView, axisComponents) => {
+  const { box, view } = setup();
+  view.selectOrientation(startView, 0);
+  view.update(ORIENTATION_DURATION, 0);
+  const pivot = box.getCenter(new Vector3()).add(new Vector3(0.8, 0.4, 0.2));
+  expect(view.setPivot(pivot)).toBe(true);
+  const lens = view.renderCamera();
+  const pose = lens.quaternion.clone();
+  const anchor = pivot.clone().project(lens);
+  const axis = new Vector3(...axisComponents);
+  const angle = Math.PI / 16;
+  view.beginManual();
+  for (let step = 1; step <= 80; step++) {
+    view.rotateAround(axis, angle);
+    view.update(ORIENTATION_DURATION + step, 0);
+    const camera = view.renderCamera();
+    const expected = new Quaternion().setFromAxisAngle(axis, step * angle).multiply(pose);
+    expect(camera.quaternion.angleTo(expected)).toBeLessThan(1e-5);
+    const actual = pivot.clone().project(camera);
+    expect(actual.x).toBeCloseTo(anchor.x, 8);
+    expect(actual.y).toBeCloseTo(anchor.y, 8);
+  }
+  view.endManual();
+});
+
+test('轴环转动后标准视角恢复竖直，切回 Free 恢复转动后的完整朝向', () => {
+  const { view } = setup();
+  view.rotateAround(new Vector3(0, 0, 1), 1.1);
+  const rotated = view.renderCamera().quaternion.clone();
+  view.selectOrientation('front', 0);
+  view.update(ORIENTATION_DURATION, 0);
+  expect(view.renderCamera().quaternion.angleTo(new Quaternion())).toBeLessThan(1e-7);
+  view.selectOrientation('free', 1000);
+  view.update(1000 + ORIENTATION_DURATION, 0);
+  expect(view.renderCamera().quaternion.angleTo(rotated)).toBeLessThan(1e-7);
 });
 
 test('orthographic projection keeps center scale and does not reset the current pivot', () => {

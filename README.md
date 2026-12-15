@@ -6,9 +6,9 @@
 
 ## 实机演示
 
-[![完整的 Windows 11 资源管理器窗口：中间是模型文件，右侧随选择切换 3D 预览，左侧导航树已打码](docs/media/explorer-demo.gif)](docs/media/explorer-demo.mp4)
+[![Windows 11 资源管理器实录：右侧预览模型并显示实时帧率，左侧导航树已打码](docs/media/explorer-demo.gif)](docs/media/explorer-demo.mp4)
 
-docs/media/explorer-demo.mp4。视频展示了带独立贴图的 glTF、GLB 材质与线框切换、正交投影，以及动画播放和时间轴定位。
+点击动图查看 v0.3.10 的完整录屏：带独立贴图的 glTF、GLB 材质与线框切换、正交投影，以及动画播放和时间轴定位。
 
 ## 能做什么
 

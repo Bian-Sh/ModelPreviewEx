@@ -21,10 +21,8 @@ Write-Host "==> 2/5 shell (Release, x64)"
 dotnet build "$root/src/ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj" -c Release -p:Platform=x64
 if ($LASTEXITCODE -ne 0) { throw "shell build failed" }
 
-# Everything we ship is copied into the Register project's output (it references
-# the Shell project), so it's the single source folder.
-$srcBin    = "$root/src/ModelPreviewer.Shell.Register/bin/x64/Release"
-$webFolder = "$srcBin/Web"
+# 直接打包本次重新暂存的 Viewer，避免编译输出残留旧哈希资源。
+$webFolder = Join-Path $root 'src/ModelPreviewer.Shell/Web'
 
 Write-Host "==> 3/5 generate WebFiles.wxs (Web/ bundle, excluding test-models)"
 function Gen-WebFiles($folder, $outFile) {

@@ -4,7 +4,7 @@
       Name="3D Model Preview"
       Manufacturer="ModelPreviewer"
       Language="1033"
-      Version="0.1.2.0"
+      Version="0.3.7.0"
       UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />

@@ -1,50 +1,29 @@
 # ModelPreviewer.Viewer
 
-Browser-based Three.js viewer for 3D models. Foundation of the Windows Explorer
-3D preview extension; loads OBJ, STL, glTF/GLB (incl. DRACO-compressed), FBX, 3DS.
+文件资源管理器扩展内嵌的 Three.js 查看器。支持 OBJ、STL、glTF／GLB、FBX 和 3DS。可以在浏览器独立调试，不依赖 Windows COM。
 
-## Develop
+## 本地调试
 
-    npm install
-    npm run dev
+在本目录运行：
 
-Open a model, e.g.:
+```powershell
+npm ci
+npm run dev
+```
 
-    http://localhost:5173/?mode=interactive&model=/test-models/duck.glb
+打开 [交互式 GLB 示例](http://localhost:5173/?mode=interactive&model=/test-models/duck.glb)。`mode` 为 `interactive` 或 `thumbnail`；`model` 为同站点下的模型路径；`size` 为缩略图目标尺寸，范围 16–1024，默认 256。
 
-URL parameters:
-- `mode` — `interactive` (orbitable, with a toolbar) or `thumbnail` (render one frame, signal `thumbnail-ready`).
-- `model` — path/URL to the model file (served from `public/` in dev, e.g. `/test-models/cube.obj`).
-- `size` — thumbnail target size in px (16–1024, default 256).
+```powershell
+npm test
+npm run build
+node scripts/copy-to-shell.js
+```
 
-## Test
+浏览器测试脚本 `scripts/verify-preview.mjs` 需要独立工具目录里的 `playwright`、`meshoptimizer`，以及已安装的 Chrome。向脚本依次传入工具目录和输出目录。完整交互验收需先在输出目录的 `fixtures/animated-fbx.fbx` 放入一个可重新分发或由测试者自行提供、至少含两个动画片段的 FBX；该样本不随仓库发布。
 
-    npm test          # unit tests (pure logic modules)
-    npm run test:watch
+## 模块职责
 
-## Build
-
-    npm run build                       # -> dist/
-    node scripts/copy-to-shell.js       # stage dist/ into ../ModelPreviewer.Shell/Web/
-
-## Architecture
-
-Pure, unit-tested logic (no DOM/WebGL):
-- `src/params.js` — URL parameter parsing.
-- `src/loader-registry.js` — extension -> Three.js loader mapping.
-- `src/camera-framing.js` — fit camera to a model's bounding box.
-- `src/render-modes.js` — textured / solid / wireframe / normals.
-- `normalize()` in `src/model-loader.js` — uniform Object3D from any loader's output.
-
-Integration (DOM/WebGL), verified via browser smoke tests:
-- `src/model-loader.js` — `loadModel()` (URL) + DRACO wiring for glTF.
-- `src/lighting.js` — 3-point light rig + PBR environment.
-- `src/thumbnail.js` — `thumbnail-ready` signaling.
-- `src/interactive-viewer.js` + `src/main.js` — scene, OrbitControls, toolbar.
-
-DRACO-compressed glTF is decoded with a locally-vendored decoder under
-`public/draco/` (offline). The decoder path is `/draco/`; a host embedding the
-viewer must make it reachable at that path.
-
-The viewer has no Windows/COM dependency; Phase 2 embeds the built bundle into a
-WebView2-based shell extension.
+- `src/model-loader.js`、`src/model-resources.js`：解析模型，限制资源请求范围；Draco 解码器从本地 `/draco/` 加载。
+- `src/interactive-viewer.js`：管理渲染器、场景和模型热切换；缩略图模式绘制一帧后发出 `thumbnail-ready`。
+- `src/camera-framing.js`、`src/view-controls.js`：按包围盒取景、控制相机与视角过渡。
+- `src/animation-preview.js`、`src/pivot-handle.js`：动画时间轴与表面 Pivot 交互。

@@ -1,6 +1,8 @@
 # Builds the ModelPreviewer MSI end to end.
 # Run from the repo root:  powershell -ExecutionPolicy Bypass -File installer/build.ps1
 
+param([string]$ProductVersion)
+
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."
 
@@ -76,7 +78,9 @@ if (-not (Test-Path $bootstrapper)) {
 
 Write-Host "==> 5/5 build MSI"
 New-Item -ItemType Directory -Force -Path "$PSScriptRoot/bin" | Out-Null
-wix build "$PSScriptRoot/ModelPreviewer.wxs" "$PSScriptRoot/WebFiles.wxs" -o "$PSScriptRoot/bin/ModelPreviewer.msi" -arch x64
+$wixArguments = @('build', "$PSScriptRoot/ModelPreviewer.wxs", "$PSScriptRoot/WebFiles.wxs", '-o', "$PSScriptRoot/bin/ModelPreviewer.msi", '-arch', 'x64')
+if ($ProductVersion) { $wixArguments += @('-d', "ProductVersion=$ProductVersion") }
+wix @wixArguments
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
 
 Write-Host "==> Done: $PSScriptRoot/bin/ModelPreviewer.msi"

@@ -1,0 +1,120 @@
+name: 发布 Windows 安装包
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建并校验 x64 MSI
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      npm_config_script_shell: pwsh.exe
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      tag_sha: ${{ steps.package.outputs.tag_sha }}
+    steps:
+      - name: 检出 Tag 对应源码
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/ModelPreviewer.Viewer/package-lock.json
+
+      - name: 配置 .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 安装 WiX 4.0.4
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'wix'
+          dotnet tool install wix --version 4.0.4 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw 'WiX 安装失败。' }
+          $tools >> $env:GITHUB_PATH
+
+      - name: 安装 Viewer 依赖并运行单测
+        working-directory: src/ModelPreviewer.Viewer
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Viewer 依赖安装失败。' }
+          npm test
+
+      - name: 打包并读回 MSI 版本
+        id: package
+        run: |
+          $tagSha = git rev-parse --verify $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) { throw '无法读取 Tag。' }
+          $tagCommit = git rev-parse --verify "$env:GITHUB_REF^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne (git rev-parse HEAD)) { throw '检出的提交不是发布 Tag 所指的提交。' }
+          $package = ./installer/release-package.ps1 -Tag $env:GITHUB_REF_NAME -Directory artifacts/installer
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $lines = git for-each-ref '--format=%(contents:subject)%0a%0a%(contents:body)' $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) { throw '无法读取发布说明。' }
+          $notes = ($lines -join "`n").Trim()
+          if (!$notes) { $notes = "发布 ModelPreviewEx $($package.Version)。" }
+          Set-Content -LiteralPath artifacts/installer/release-notes.md -Value $notes -Encoding utf8
+          "version=$($package.Version)" >> $env:GITHUB_OUTPUT
+          "tag_sha=$tagSha" >> $env:GITHUB_OUTPUT
+
+      - name: 运行 Shell x64 测试
+        run: dotnet test tests/ModelPreviewer.Shell.Tests/ModelPreviewer.Shell.Tests.csproj -c Release -p:Platform=x64
+
+      - name: 归档安装包与校验和
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ModelPreviewEx-${{ steps.package.outputs.version }}-win-x64
+          path: |
+            artifacts/installer/ModelPreviewEx-Setup-${{ steps.package.outputs.version }}-win-x64.msi
+            artifacts/installer/SHA256SUMS.txt
+            artifacts/installer/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: 发布 GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 取回已校验的安装包
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: ModelPreviewEx-${{ needs.build.outputs.version }}-win-x64
+
+      - name: 校验并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          TAG_SHA: ${{ needs.build.outputs.tag_sha }}
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          remote_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$remote_tag" != "$TAG_SHA" ]]; then
+            echo '远端 Tag 已变化，停止发布。' >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "ModelPreviewEx-Setup-$RELEASE_VERSION-win-x64.msi" SHA256SUMS.txt \
+            --verify-tag --notes-file release-notes.md --title "ModelPreviewEx $RELEASE_VERSION"

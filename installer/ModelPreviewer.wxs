@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef ProductVersion ?>
+  <?define ProductVersion = "0.3.7.0" ?>
+  <?endif?>
   <Package
       Name="3D Model Preview"
       Manufacturer="ModelPreviewer"
       Language="1033"
-      Version="0.3.7.0"
+      Version="$(var.ProductVersion)"
       UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />

@@ -1,5 +1,6 @@
 import { AnimationClip, Object3D, VectorKeyframeTrack } from 'three';
-import { createAnimationPlayer } from '../src/animation-preview.js';
+import { vi } from 'vitest';
+import { bindAnimationPreview, createAnimationPlayer } from '../src/animation-preview.js';
 
 test('inspects static poses, plays, pauses, loops and switches clips', () => {
   const root = new Object3D();
@@ -22,4 +23,29 @@ test('inspects static poses, plays, pauses, loops and switches clips', () => {
   expect(root.position.y).toBeCloseTo(9);
   player.dispose();
   expect(root.position.toArray()).toEqual([0, 0, 0]);
+});
+
+test('同一选择器只保留当前模型的片段，卸载后清空', () => {
+  const options = [];
+  const control = () => Object.assign(new EventTarget(), {
+    getAttribute: () => null, setAttribute() {},
+  });
+  const clip = Object.assign(control(), {
+    add: (option) => options.push(option),
+    replaceChildren: () => { options.length = 0; },
+  });
+  const controls = { '#clip-play': control(), '#clip-select': clip, '#clip-time': control(), output: {} };
+  const container = { querySelector: () => ({ querySelector: (id) => controls[id] }) };
+  vi.stubGlobal('Option', class { constructor(text, value) { Object.assign(this, { text, value }); } });
+  try {
+    for (const names of [['走路', '跑步'], ['静止']]) {
+      const clips = names.map((name) => new AnimationClip(name, 1, []));
+      const bindings = bindAnimationPreview(container, clips, createAnimationPlayer(new Object3D(), clips), () => {});
+      expect(options.map(({ text }) => text)).toEqual(names);
+      bindings.dispose();
+      expect(options).toHaveLength(0);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

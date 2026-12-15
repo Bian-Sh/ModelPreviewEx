@@ -8,7 +8,7 @@
 
 [![完整的 Windows 11 资源管理器窗口：中间是模型文件，右侧随选择切换 3D 预览，左侧导航树已打码](docs/media/explorer-demo.gif)](docs/media/explorer-demo.mp4)
 
-[观看完整演示（MP4，约 36 秒，中文字幕）](docs/media/explorer-demo.mp4)。视频展示了带独立贴图的 glTF、GLB 材质与线框切换、正交投影，以及动画播放和时间轴定位。
+docs/media/explorer-demo.mp4。视频展示了带独立贴图的 glTF、GLB 材质与线框切换、正交投影，以及动画播放和时间轴定位。
 
 ## 能做什么
 
@@ -22,17 +22,17 @@
 
 ## 支持格式
 
-| 格式 | 扩展名 | 预览支持 |
-| --- | --- | --- |
-| glTF | `.glb`、`.gltf` | 材质、贴图、动画、Draco 和 Meshopt；glTF 可读取相对路径的 BIN 和贴图 |
-| FBX | `.fbx` | 静态模型、骨骼动画和动画片段 |
-| Wavefront OBJ | `.obj` | 网格、MTL 和相对路径贴图 |
-| STL | `.stl` | 文本及二进制网格 |
-| 3D Studio | `.3ds` | 网格及可解析的材质 |
+| 格式            | 扩展名            | 预览支持                                           |
+| ------------- | -------------- | ---------------------------------------------- |
+| glTF          | `.glb`、`.gltf` | 材质、贴图、动画、Draco 和 Meshopt；glTF 可读取相对路径的 BIN 和贴图 |
+| FBX           | `.fbx`         | 静态模型、骨骼动画和动画片段                                 |
+| Wavefront OBJ | `.obj`         | 网格、MTL 和相对路径贴图                                 |
+| STL           | `.stl`         | 文本及二进制网格                                       |
+| 3D Studio     | `.3ds`         | 网格及可解析的材质                                      |
 
 ## 安装与使用
 
-构建或取得 x64 MSI 后，双击安装并接受管理员提示。打开资源管理器，用 `Alt+P` 启用预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
+从 [GitHub Releases](https://github.com/Bian-Sh/ModelPreviewEx/releases) 下载 Windows x64 MSI，或按下文自行构建。双击安装并接受管理员提示。打开资源管理器，用 `Alt+P` 启用预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
 
 - `Alt`+左键或透视下右键：绕当前 Pivot 旋转。中键平移，滚轮或 `Alt`+右键缩放。
 - 单击模型表面选 Pivot，双击取几何质心。`W` / `E` / `R` 切换移动、旋转与缩放手柄；操作只改变预览。`F` 取景，工具栏的复位按钮恢复默认观察方向。
@@ -60,6 +60,12 @@ dotnet test .\tests\ModelPreviewer.Shell.Tests\ModelPreviewer.Shell.Tests.csproj
 ```
 
 安装包输出到 `installer/bin/ModelPreviewer.msi`。如升级后资源管理器仍显示旧界面，先关闭并重新打开预览窗格。不要为了更新预览而批量终止正在运行的 Explorer、WebView2 或其他预览进程。
+
+## 发布与升级
+
+向 GitHub 推送形如 `vX.Y.Z` 的稳定 Tag，会触发[发布工作流](.github/workflows/release.yml)。Actions 按 Tag 构建并测试 x64 MSI，读回安装包版本，生成 `SHA256SUMS.txt`，再发布 `ModelPreviewEx-Setup-X.Y.Z-win-x64.msi` 和校验清单。普通分支推送不发版，不需要额外配置 PAT。建议用中文发布说明作为带附注 Tag 的正文。
+
+选版本、推送、下载校验及升级验收使用项目级技能 [`$modelpreviewex-release`](.agents/skills/modelpreviewex-release/SKILL.md)。Tag 版本必须高于已安装版本才能原地升级；正式包是否实际安装通过，需要单独验收。
 
 ## 项目结构
 

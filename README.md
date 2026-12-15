@@ -1,6 +1,24 @@
 # ModelPreviewEx
 
-为 Windows 11 文件资源管理器添加交互式 3D 模型预览和缩略图。选中文件即可查看模型、贴图与动画，不必打开独立的 3D 应用。预览仅用于查看，不修改模型文件。
+**在 Windows 11 文件资源管理器里直接查看 3D 模型。** 先在文件列表里通过缩略图挑选资产，再到右侧预览窗格检查材质、网格和动画。不用启动 Blender、Unity 或其他 3D 软件，也不会修改源文件。
+
+[下载 Windows x64 安装包](https://github.com/Bian-Sh/ModelPreviewEx/releases) · [安装与使用](#安装与使用) · [支持格式](#支持格式)
+
+## 实机演示
+
+[![完整的 Windows 11 资源管理器窗口：中间是模型文件，右侧随选择切换 3D 预览，左侧导航树已打码](docs/media/explorer-demo.gif)](docs/media/explorer-demo.mp4)
+
+[观看完整演示（MP4，约 36 秒，中文字幕）](docs/media/explorer-demo.mp4)。视频展示了带独立贴图的 glTF、GLB 材质与线框切换、正交投影，以及动画播放和时间轴定位。
+
+## 能做什么
+
+- **挑选资产：** 大图标视图可显示模型缩略图；打开预览窗格后，点选文件即可在右侧切换模型。
+- **检查材质和拓扑：** 用方向控件切换视角与透视／正交，切换材质、实体、线框和法线，确认贴图或排查网格问题。
+- **核对动画姿势：** 带动画的模型会显示片段和时间轴，可播放动作，也可暂停在某个姿势检查细节。
+
+![RobotExpressive 在资源管理器右侧预览窗格中暂停在指定姿势，底部可见片段选择框和时间轴](docs/media/explorer-animation.png)
+
+*动画时间轴位于预览窗格底部；左侧导航树已打码。*
 
 ## 支持格式
 
@@ -55,3 +73,5 @@ dotnet test .\tests\ModelPreviewer.Shell.Tests\ModelPreviewer.Shell.Tests.csproj
 本项目基于 [AvalaGames/3d-model-preview](https://github.com/AvalaGames/3d-model-preview)，保留上游 Git 历史和版权声明。项目源码遵循 [MIT 许可证](LICENSE)。
 
 Three.js、SharpShell、Draco、WebView2 与随上游附带的测试模型均保留各自的权利和许可；项目的 MIT 许可证不改变第三方内容的条款。
+
+演示模型均采用 CC0 1.0：[Toy Car](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/ToyCar)（Guido Odendahl、Eric Chadwick）、[Boom Box](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox)（Microsoft）和 [RobotExpressive](https://github.com/mrdoob/three.js/tree/r185/examples/models/gltf/RobotExpressive)（Tomás Laulhé，Don McCurdy 修改）。仓库只收录演示画面，不分发这些模型源文件。

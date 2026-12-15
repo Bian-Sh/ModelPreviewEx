@@ -1,5 +1,6 @@
-import { Mesh, MeshStandardMaterial, MeshNormalMaterial, Group, Object3D } from 'three';
-import { applyRenderMode, restoreOriginalMaterials, RENDER_MODES } from '../src/render-modes.js';
+import { AnimationMixer, BoxGeometry, Mesh, MeshStandardMaterial, MeshNormalMaterial, Group, Object3D, Texture } from 'three';
+import { vi } from 'vitest';
+import { applyRenderMode, disposeModel, restoreOriginalMaterials, RENDER_MODES } from '../src/render-modes.js';
 
 function makeRootWithMesh() {
   const root = new Group();
@@ -52,4 +53,27 @@ test('restoreOriginalMaterials clears memoized originals', () => {
   restoreOriginalMaterials(root);
   expect(mesh.material).toBe(original);
   expect(mesh.userData.__originalMaterial).toBeUndefined();
+});
+test('disposes shared resources and old render overrides before switching models', () => {
+  const stage = new Group();
+  const model = new Group();
+  stage.add(model);
+  const geometry = new BoxGeometry();
+  const texture = new Texture();
+  const material = new MeshStandardMaterial({ map: texture });
+  const first = new Mesh(geometry, material);
+  model.add(first, new Mesh(geometry, material));
+  const mixer = new AnimationMixer(model);
+  const stop = vi.spyOn(mixer, 'stopAllAction');
+  const uncache = vi.spyOn(mixer, 'uncacheRoot');
+  applyRenderMode(model, 'solid');
+  const override = vi.spyOn(first.material, 'dispose');
+  const disposals = [geometry, texture, material].map((resource) => vi.spyOn(resource, 'dispose'));
+  applyRenderMode(model, 'wireframe');
+  disposeModel(model, mixer);
+  expect(override).toHaveBeenCalledTimes(1);
+  for (const disposal of disposals) expect(disposal).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(uncache).toHaveBeenCalledWith(model);
+  expect(stage.children).toHaveLength(0);
 });

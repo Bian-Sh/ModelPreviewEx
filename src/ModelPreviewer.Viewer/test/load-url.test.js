@@ -52,3 +52,21 @@ for (const [file, url] of cases) {
     expect(fetched).toContain(url);
   });
 }
+
+test('主文件流结束后才报告解析阶段', async () => {
+  const fetchedBody = Promise.withResolvers();
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'));
+      fetchedBody.resolve(() => controller.close());
+    },
+  }));
+  const phases = [];
+  const model = loadModel('http://h/model.obj', { onParse: () => phases.push('parse') });
+  const closeBody = await fetchedBody.promise;
+  const whileReading = [...phases];
+  closeBody();
+  expect((await model).children).toHaveLength(1);
+  expect(whileReading).toEqual([]);
+  expect(phases).toEqual(['parse']);
+});

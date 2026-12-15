@@ -27,7 +27,7 @@ test('fbx group passes through unchanged', () => {
 test('formatLoadError explains an HTML/JSON-parse failure', () => {
   const err = new Error("Unexpected token '<', \"<!doctype \"... is not valid JSON");
   const out = formatLoadError('/test-models/duck.gltf', err);
-  expect(out.message).toMatch(/не найден или недоступен/i);
+  expect(out.message).toContain('不是模型数据');
   expect(out.message).toContain('/test-models/duck.gltf');
 });
 

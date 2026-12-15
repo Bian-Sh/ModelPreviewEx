@@ -1,20 +1,91 @@
 :root {
   color-scheme: dark;
+  --background: #383838;
+  --surface: rgba(55, 55, 55, 0.94);
+  --border: #252525;
+  --accent: #79a8d1;
+  --ink: #ececec;
+  --muted: #bababa;
+  --edge: 7px;
+  --button: 27px;
+  --gizmo: 100px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #1c1c1c; color: #eee; font-family: system-ui, sans-serif; }
-#app { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
-#canvas { display: block; width: 100%; height: 100%; }
-#toolbar {
-  position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; flex-wrap: wrap;
-  padding: 6px; background: rgba(0, 0, 0, 0.45); border-radius: 6px;
+[hidden] { display: none !important; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--background); color: var(--ink); font: 12px/1.4 system-ui, sans-serif; }
+#app { position: relative; width: 100%; height: 100%; overflow: hidden; }
+#canvas { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+#preview-still { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
+.overlay { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; }
+#toolbar { position: absolute; z-index: 3; left: var(--edge); top: var(--edge); max-width: calc(100% - 2 * var(--edge)); display: flex; flex-wrap: wrap; gap: 5px; pointer-events: none; }
+.tool-group { display: flex; gap: 1px; padding: 2px; pointer-events: auto; }
+:where(.overlay, #orientation) :is(button, summary) {
+  display: grid; place-items: center; width: var(--button); height: var(--button);
+  padding: 0; border: 1px solid transparent; border-radius: 2px;
+  font: inherit; color: inherit; background: transparent; cursor: pointer;
 }
-#toolbar button {
-  font-size: 12px; padding: 4px 8px; border: 1px solid #555; border-radius: 4px;
-  background: #2a2a2a; color: #eee; cursor: pointer;
+.overlay summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.overlay :is(button, summary):hover { background: #505050; }
+.overlay :is([aria-pressed="true"], details[open] > summary) { background: #395975; border-color: #2a3f52; }
+:where(.overlay, #orientation) :is(button, summary, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+:where(.overlay, #orientation) svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+.options-panel { position: absolute; top: calc(100% + 3px); left: 0; width: 112px; padding: 2px; display: grid; gap: 1px; }
+.options-panel button, #orientation .options-panel button { width: 100%; justify-items: start; padding-inline: 8px; }
+.render-panel { width: min(176px, calc(100vw - 2 * var(--edge))); max-height: calc(100dvh - 86px); overflow: auto; padding: 4px; pointer-events: auto; }
+.menu-group + .menu-group { border-top: 1px solid #565656; margin-top: 3px; padding-top: 4px; }
+.menu-group h2 { color: var(--muted); margin: 2px 7px 3px; font: 11px/1.35 system-ui, sans-serif; white-space: nowrap; }
+.render-panel button { display: flex; gap: 7px; width: 100%; min-height: 25px; height: auto; align-items: center; justify-content: flex-start; white-space: nowrap; text-align: left; }
+.render-panel button[aria-pressed]::before { content: ''; width: 13px; flex: none; text-align: center; color: #acd4f6; }
+.render-panel button[aria-pressed="true"]::before { content: '\2713'; }
+.render-panel button[aria-pressed="true"] { background: #395975; }
+.render-panel button[aria-pressed="true"]:hover { background: #4c6c88; }
+#view-options:not([open]) .render-panel { display: none; }
+#orientation { position: absolute; z-index: 2; top: 0; right: 2px; width: var(--gizmo); pointer-events: none; }
+#orientation-surface { width: var(--gizmo); height: var(--gizmo); }
+#orientation #projection, #orientation #view-angles { position: absolute; top: calc(var(--gizmo) - 12px); height: 21px; pointer-events: auto; color: #f2f2f2; text-shadow: 0 1px 2px #202020; }
+#orientation #projection { left: 4px; width: calc(100% - 19px); display: flex; gap: 4px; align-items: center; justify-content: center; }
+#orientation #view-angles { right: 0; width: 19px; opacity: 0.8; }
+#orientation button:is(:hover, :focus-visible) { color: #fff; background: rgba(26, 26, 26, 0.42); }
+#orientation #projection svg { width: 15px; height: 12px; }
+#view-angles svg { width: 11px; height: 11px; }
+#projection[aria-pressed="false"] .iso-symbol, #projection[aria-pressed="true"] .persp-symbol { display: none; }
+#orientation .options-panel { left: auto; right: 1px; top: calc(var(--gizmo) + 10px); width: 96px; pointer-events: auto; max-height: max(46px, calc(100vh - var(--gizmo) - 25px)); overflow: auto; }
+#animation-preview {
+  position: absolute; z-index: 2; bottom: var(--edge); left: 50%; transform: translateX(-50%);
+  width: min(430px, calc(100% - 2 * var(--edge))); display: grid;
+  grid-template-columns: var(--button) minmax(52px, 112px) minmax(32px, 1fr) 84px;
+  gap: 5px; align-items: center; padding: 3px 5px; pointer-events: auto;
 }
-#toolbar button:hover { background: #3a3a3a; }
+#clip-select { width: 100%; min-width: 0; height: 23px; padding-inline: 4px; border: 1px solid #232323; border-radius: 2px; color: inherit; background: #464646; font: inherit; text-overflow: ellipsis; }
+#clip-time { width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--accent); cursor: ew-resize; touch-action: none; }
+#animation-preview output { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; font: 10px/1.3 ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
+#clip-play[aria-pressed="false"] .clip-pause-icon, #clip-play[aria-pressed="true"] .clip-play-icon { display: none; }
+#animation-preview :disabled { opacity: 0.55; cursor: default; }
+#viewport-fps { position: absolute; z-index: 1; right: var(--edge); bottom: var(--edge); padding: 2px 5px; color: #f0f0f0; background: rgba(32, 32, 32, 0.72); border-radius: 2px; font: 11px/1.4 ui-monospace, monospace; pointer-events: none; }
+#animation-preview:not([hidden]) ~ #viewport-fps { bottom: calc(var(--edge) + 40px); }
+#drag-cursor { position: absolute; z-index: 5; left: 0; top: 0; width: 16px; height: 20px; pointer-events: none; }
+#drag-cursor svg { display: block; width: 100%; height: 100%; fill: #222; stroke: #fff; stroke-width: 1.15; overflow: visible; }
+#loading {
+  position: absolute; z-index: 4; inset: 0; display: grid; place-items: center;
+  padding: 12px; background: #1c1c1c; color: #fff; text-align: center; font-size: 16px;
+}
+#preview-still:not([hidden]) ~ #loading {
+  inset: auto 12px 12px; width: max-content; max-width: calc(100% - 24px); margin: auto;
+  padding: 5px 10px; background: #1c1c1ce8; border-radius: 3px; font-size: 12px;
+}
 #error {
-  position: absolute; left: 12px; right: 12px; bottom: 12px; display: none;
-  padding: 8px 10px; background: #5a1e1e; color: #ffd6d6; border-radius: 6px;
+  position: absolute; z-index: 4; left: 12px; right: 12px; bottom: 54px; display: none;
+  padding: 8px 10px; background: #482720; color: #ffe3d9; border-radius: 6px; overflow-wrap: anywhere;
 }
+@media (max-width: 285px) {
+  :root { --edge: 5px; --button: 24px; --gizmo: 88px; }
+  #animation-preview { grid-template-columns: var(--button) minmax(0, 1fr) 77px; gap: 0 5px; }
+  #clip-select { grid-area: 1 / 2 / 2 / 4; }
+  #clip-time { grid-area: 2 / 1 / 3 / 3; height: 17px; }
+  #animation-preview output { grid-area: 2 / 3; font-size: 9px; }
+  #animation-preview:not([hidden]) ~ #viewport-fps { bottom: calc(var(--edge) + 52px); }
+}
+@media (max-width: 322px) { #toolbar { max-width: calc(100% - var(--gizmo) - 2 * var(--edge)); } }
+@media (max-width: 207px) { #toolbar { max-width: 110px; } }
+@media (max-width: 196px) { #orientation { top: calc(2 * var(--button) + 14px); } }

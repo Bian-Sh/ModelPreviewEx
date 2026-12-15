@@ -1,24 +1,44 @@
-import { Vector3, MathUtils } from 'three';
+import { Matrix4, MathUtils, Vector3 } from 'three';
 
-// Computes a camera position/target that fits the given bounding box on screen.
-// The camera is placed along a fixed 3/4 view direction (1, 0.6, 1).
-export function computeFraming(box, { fovDegrees = 45, aspect = 1, padding = 1.1 } = {}) {
-  const target = new Vector3();
-  box.getCenter(target);
+export const DEFAULT_PADDING = 12;
+export const DEFAULT_DIRECTION = Object.freeze(new Vector3(1, 0.6, 1).normalize());
+const UP = new Vector3(0, 1, 0);
+const ORIGIN = new Vector3();
 
-  const size = new Vector3();
-  box.getSize(size);
-  const maxDim = Math.max(size.x, size.y, size.z, 1e-6);
-  const radius = (maxDim / 2) * padding;
+export function normalizePadding(value) {
+  return Number.isFinite(value) ? MathUtils.clamp(Math.round(value), 0, 40) : DEFAULT_PADDING;
+}
 
-  const halfFov = MathUtils.degToRad(fovDegrees) / 2;
-  const tanHalf = Math.tan(halfFov);
-  const distanceV = radius / tanHalf;            // fit vertically
-  const distanceH = radius / (tanHalf * aspect); // fit horizontally
-  const distance = Math.max(distanceV, distanceH);
+export function halfDepth(halfSize, direction) {
+  return halfSize.x * Math.abs(direction.x) + halfSize.y * Math.abs(direction.y) + halfSize.z * Math.abs(direction.z);
+}
 
-  const dir = new Vector3(1, 0.6, 1).normalize();
-  const position = target.clone().add(dir.multiplyScalar(distance));
+export function computeFraming(box, {
+  fovDegrees = 45, aspect = 1, padding = DEFAULT_PADDING, direction = DEFAULT_DIRECTION,
+} = {}) {
+  const target = box.getCenter(new Vector3());
+  const halfSize = box.getSize(new Vector3()).multiplyScalar(0.5);
+  const radius = halfSize.length() || 1e-6;
+  const back = direction.clone().normalize();
+  const basis = new Matrix4().lookAt(back, ORIGIN, UP);
+  const right = new Vector3().setFromMatrixColumn(basis, 0);
+  const up = new Vector3().setFromMatrixColumn(basis, 1);
+  const limit = 1 - normalizePadding(padding) / 100;
+  const vertical = Math.tan(MathUtils.degToRad(fovDegrees) * 0.5) * limit;
+  const horizontal = vertical * aspect;
+  const corner = new Vector3();
+  let distance = halfDepth(halfSize, back) + radius * 0.005;
 
-  return { position, target, distance, radius };
+  for (const signX of [-1, 1]) {
+    for (const signY of [-1, 1]) {
+      for (const signZ of [-1, 1]) {
+        corner.set(signX * halfSize.x, signY * halfSize.y, signZ * halfSize.z);
+        const depth = corner.dot(back);
+        distance = Math.max(distance, depth + Math.abs(corner.dot(right)) / horizontal,
+          depth + Math.abs(corner.dot(up)) / vertical);
+      }
+    }
+  }
+
+  return { position: target.clone().addScaledVector(back, distance), target, distance, radius };
 }

@@ -1,0 +1,575 @@
+import assert from 'node:assert/strict';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+
+const [dependencyRoot, outputPath, mode] = process.argv.slice(2);
+assert(dependencyRoot && outputPath, '必须指定验收工具目录和输出目录');
+const requireTool = createRequire(join(resolve(dependencyRoot), 'package.json'));
+const { MeshoptEncoder } = requireTool('meshoptimizer');
+const viewer = fileURLToPath(new URL('../', import.meta.url));
+const output = resolve(outputPath);
+const fixtures = join(output, 'fixtures');
+const texturePath = 'textures/panel.png';
+const supplied = ['vCube.fbx', 'slotted_disk.stl', 'portalgun.3ds', 'duck.glb', 'cube.obj'];
+
+function pngChunk(type, bytes) {
+  const content = Buffer.concat([Buffer.from(type), bytes]);
+  const length = Buffer.alloc(4);
+  const checksum = Buffer.alloc(4);
+  length.writeUInt32BE(bytes.length);
+  checksum.writeUInt32BE(crc32(content));
+  return Buffer.concat([length, content, checksum]);
+}
+
+function makePng() {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const pixels = Buffer.from([0, 237, 118, 54, 47, 179, 149, 0, 47, 179, 149, 237, 118, 54]);
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(pixels)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function glb(document, data) {
+  const text = Buffer.from(JSON.stringify(document));
+  const json = Buffer.concat([text, Buffer.alloc((4 - text.length % 4) % 4, 32)]);
+  const binary = Buffer.concat([data, Buffer.alloc((4 - data.length % 4) % 4)]);
+  const header = Buffer.alloc(20);
+  header.write('glTF');
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(28 + json.length + binary.length, 8);
+  header.writeUInt32LE(json.length, 12);
+  header.write('JSON', 16);
+  const bin = Buffer.alloc(8);
+  bin.writeUInt32LE(binary.length);
+  bin.write('BIN', 4);
+  return Buffer.concat([header, json, bin, binary]);
+}
+
+const positions = Buffer.from(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]).buffer);
+const texcoords = Buffer.from(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]).buffer);
+const base = {
+  asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+  accessors: [{ bufferView: 0, componentType: 5126, count: 6, type: 'VEC3', min: [-1, -1, 0], max: [1, 1, 0] }],
+  bufferViews: [{ buffer: 0, byteLength: positions.length, target: 34962 }],
+  buffers: [{ byteLength: positions.length }],
+  materials: [{ doubleSided: true, pbrMetallicRoughness: { baseColorFactor: [0.86, 0.29, 0.12, 1], metallicFactor: 0 } }],
+  meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+};
+
+async function makeFixtures() {
+  await mkdir(join(fixtures, 'textures'), { recursive: true });
+  await mkdir(join(fixtures, 'materials'), { recursive: true });
+  await Promise.all(supplied.map((name) => copyFile(join(viewer, 'public/test-models', name), join(fixtures, name))));
+  await writeFile(join(fixtures, texturePath), makePng());
+  await writeFile(join(fixtures, 'plain.glb'), glb(base, positions));
+  const textured = structuredClone(base);
+  textured.buffers[0] = { byteLength: positions.length + texcoords.length, uri: 'panel.bin' };
+  textured.bufferViews.push({ buffer: 0, byteOffset: positions.length, byteLength: texcoords.length, target: 34962 });
+  textured.accessors.push({ bufferView: 1, componentType: 5126, count: 6, type: 'VEC2' });
+  textured.images = [{ uri: texturePath }];
+  textured.textures = [{ source: 0 }];
+  textured.materials[0].pbrMetallicRoughness = { baseColorTexture: { index: 0 }, metallicFactor: 0 };
+  textured.meshes[0].primitives[0].attributes.TEXCOORD_0 = 1;
+  await writeFile(join(fixtures, 'textured.gltf'), JSON.stringify(textured));
+  await writeFile(join(fixtures, 'panel.bin'), Buffer.concat([positions, texcoords]));
+
+  await MeshoptEncoder.ready;
+  const compressed = MeshoptEncoder.encodeGltfBuffer(positions, 6, 12, 'ATTRIBUTES');
+  const meshopt = structuredClone(base);
+  meshopt.extensionsUsed = meshopt.extensionsRequired = ['EXT_meshopt_compression'];
+  meshopt.buffers = [{ byteLength: compressed.length }, { byteLength: positions.length, extensions: { EXT_meshopt_compression: { fallback: true } } }];
+  meshopt.bufferViews[0].buffer = 1;
+  meshopt.bufferViews[0].byteStride = 12;
+  meshopt.bufferViews[0].extensions = { EXT_meshopt_compression: { buffer: 0, byteOffset: 0,
+    byteLength: compressed.length, byteStride: 12, count: 6, mode: 'ATTRIBUTES' } };
+  await writeFile(join(fixtures, 'meshopt.glb'), glb(meshopt, compressed));
+
+  await writeFile(join(fixtures, 'textured.obj'), [
+    'mtllib materials/panel.mtl', 'v -1 -1 0', 'v 1 -1 0', 'v 1 1 0', 'v -1 1 0',
+    'vt 0 0', 'vt 1 0', 'vt 1 1', 'vt 0 1', 'usemtl panel', 'f 1/1 2/2 3/3 4/4', '',
+  ].join('\n'));
+  await writeFile(join(fixtures, 'materials/panel.mtl'), 'newmtl panel\nKd 1 1 1\nmap_Kd ../textures/panel.png\n');
+  await writeFile(join(fixtures, 'ascii.stl'), 'solid panel\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 -1 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid panel\n');
+  await writeFile(join(fixtures, 'broken.gltf'), '{ "asset":');
+}
+
+await makeFixtures();
+if (mode === '--fixtures-only') process.exit(0);
+
+const { chromium } = requireTool('playwright');
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png' };
+const server = createServer(async (request, response) => {
+  try {
+    const path = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+    const isFixture = path.startsWith('/fixtures/');
+    const directory = isFixture ? fixtures : join(viewer, 'dist');
+    const target = resolve(directory, isFixture ? path.slice('/fixtures/'.length) : path.slice(1));
+    assert(target.startsWith(directory + sep));
+    const data = await readFile(target);
+    response.writeHead(200, { 'Content-Type': mime[extname(target)] ?? 'application/octet-stream' }).end(data);
+  } catch { response.writeHead(404).end(); }
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 540, height: 480 } });
+await page.addInitScript(() => {
+  window.previewEvents = [];
+  window.chrome ??= {};
+  window.chrome.webview = new EventTarget();
+  window.chrome.webview.postMessage = (message) => window.previewEvents.push(message);
+  window.addEventListener('pointerdown', (event) => { window.testPointerId = event.pointerId; }, true);
+  if (new URLSearchParams(location.search).has('hold-first-frame')) {
+    const schedule = window.requestAnimationFrame.bind(window);
+    window.holdViewerFrames = true;
+    window.requestAnimationFrame = (callback) => schedule(function waitForRelease(timestamp) {
+      if (window.holdViewerFrames) schedule(waitForRelease);
+      else callback(timestamp);
+    });
+  }
+});
+const exceptions = [];
+const network = [];
+page.on('pageerror', (error) => exceptions.push(error.message));
+page.on('request', (request) => {
+  if (/^https?:/.test(request.url())) network.push(request.url());
+});
+
+function pixels() {
+  const source = document.querySelector('#canvas');
+  const analysis = document.createElement('canvas');
+  analysis.width = 144;
+  analysis.height = 128;
+  const context = analysis.getContext('2d', { willReadFrequently: true });
+  context.drawImage(source, 0, 0, analysis.width, analysis.height);
+  const { data } = context.getImageData(0, 0, analysis.width, analysis.height);
+  let hash = 0;
+  let visible = 0;
+  let transparent = 0;
+  for (let index = 0; index < data.length; index += 4) {
+    const column = index / 4 % analysis.width;
+    const row = Math.floor(index / 4 / analysis.width);
+    if (data[index + 3] === 0) transparent++;
+    if (column > 17 && column < 127 && row > 27 && row < 107) {
+      if (data[index + 3] > 0 && Math.abs(data[index] - data[0]) + Math.abs(data[index + 1] - data[1]) + Math.abs(data[index + 2] - data[2]) > 18) visible++;
+      hash = (Math.imul(31, hash) + data[index] + (data[index + 1] << 8) + (data[index + 2] << 16)) | 0;
+    }
+  }
+  return { visible, hash, transparent };
+}
+
+const results = [];
+async function verifyPreviewReadiness() {
+  const pending = new Map();
+  async function hold(pattern) {
+    const { promise, resolve } = Promise.withResolvers();
+    pending.set(pattern, resolve);
+    await page.route(pattern, async (route) => { await promise; await route.continue(); });
+    return resolve;
+  }
+  const releaseRenderer = await hold(/\/assets\/index-[\w-]+\.js$/);
+  const releaseModel = await hold('**/fixtures/textured.gltf');
+  const releaseResources = await hold('**/fixtures/panel.bin');
+  async function capturePhase(message, phase) {
+    const loading = page.locator('#loading').filter({ hasText: message });
+    await loading.waitFor();
+    assert.equal(await loading.textContent(), message);
+    await page.screenshot({ path: join(output, `viewer-${phase}.png`) });
+  }
+  try {
+    await page.goto(`${origin}/index.html?mode=interactive&model=/fixtures/textured.gltf&hold-first-frame`, { waitUntil: 'commit' });
+    const loading = page.locator('#loading');
+    await capturePhase('正在初始化 3D 渲染器…', 'initializing');
+    releaseRenderer();
+    await capturePhase('正在读取模型文件…', 'loading');
+    releaseModel();
+    await capturePhase('正在解析模型与资源…', 'parsing');
+    releaseResources();
+    await capturePhase('正在渲染首帧…', 'rendering');
+    assert.deepEqual(await page.evaluate(() => [window.__frames,
+      window.previewEvents.some((event) => event.type === 'preview-ready')]), [0, false]);
+    await page.evaluate(() => { window.holdViewerFrames = false; });
+    await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-ready'));
+    assert(await loading.isHidden());
+    assert(await page.evaluate(() => window.__frames > 0 && window.__viewerStatus.startsWith('loaded|')));
+    assert.deepEqual(await page.evaluate(() => window.previewEvents.map((event) => event.type).filter((type) => type.startsWith('preview-'))),
+      ['preview-reading', 'preview-parsing', 'preview-preparing', 'preview-rendering', 'preview-ready']);
+    await page.screenshot({ path: join(output, 'viewer-first-frame.png') });
+  } finally {
+    for (const [pattern, release] of pending) { release(); await page.unroute(pattern); }
+  }
+}
+
+async function verifyHostedSwitch() {
+  const { promise, resolve } = Promise.withResolvers();
+  const slow = '**/fixtures/animated-fbx.fbx?rapid';
+  await page.route(slow, async (route) => { await promise; await route.continue().catch(() => {}); });
+  async function select(request, model) {
+    await page.evaluate(({ request, model }) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+      data: { type: model ? 'preview-open' : 'preview-clear', request, model },
+    })), { request, model });
+  }
+  async function rendered(request) {
+    await page.waitForFunction((id) => window.previewEvents.some((event) => event.type === 'preview-ready' && event.request === id), request);
+    assert(await page.locator('#preview-still').isHidden());
+    return (await page.evaluate(pixels)).hash;
+  }
+  try {
+    await page.goto(`${origin}/index.html?mode=interactive&hosted=1`);
+    await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-runtime-ready'));
+    await page.evaluate(() => {
+      window.originalCanvas = document.querySelector('#canvas');
+      window.originalContext = window.originalCanvas.getContext('webgl2');
+    });
+    await select(1, '/fixtures/plain.glb');
+    const first = await rendered(1);
+    await select(2);
+    await page.locator('#preview-still').waitFor({ state: 'visible' });
+    await select(3, '/fixtures/animated-fbx.fbx?rapid');
+    await page.locator('#loading').filter({ hasText: '正在读取模型文件' }).waitFor();
+    await page.screenshot({ path: join(output, 'viewer-hot-swap-hold.png') });
+    await select(4, '/fixtures/duck.glb');
+    const second = await rendered(4);
+    assert.notEqual(first, second);
+    resolve();
+    await select(5, '/fixtures/plain.glb');
+    assert.equal(await rendered(5), first);
+    assert.deepEqual(await page.evaluate(() => ({
+      sameCanvas: window.originalCanvas === document.querySelector('#canvas'),
+      sameContext: window.originalContext === document.querySelector('#canvas').getContext('webgl2'),
+      initializations: window.previewEvents.filter((event) => event.type === 'preview-runtime-ready').length,
+      selections: window.previewEvents.filter((event) => event.type === 'preview-ready').map((event) => event.request),
+    })), { sameCanvas: true, sameContext: true, initializations: 1, selections: [1, 4, 5] });
+  } finally {
+    resolve();
+    await page.unroute(slow);
+  }
+}
+
+async function openModel(name, design = 'interactive') {
+  await page.goto(`${origin}/index.html?mode=${design}&model=/fixtures/${name}`);
+  const status = await page.waitForFunction(() => {
+    const value = window.__viewerStatus;
+    if (value?.startsWith('error|') || (value?.startsWith('loaded|') && (window.__frames > 0 || document.querySelector('#toolbar').hidden))) return value;
+    return false;
+  }, null, { timeout: 20000 }).then((handle) => handle.jsonValue());
+  assert(status.startsWith('loaded|'), `${name}: ${status}`);
+  return status;
+}
+
+async function flatStage() {
+  await page.locator('#toggle-grid').click();
+  await page.locator('#view-options summary').click();
+  await page.locator('#toggle-sky').click();
+  await page.locator('#toggle-handles').click();
+  await page.locator('#view-options summary').click();
+  await page.waitForTimeout(100);
+}
+
+async function relativeMotion(dx, dy, buttons) {
+  await page.evaluate(({ x, y, pressed }) => {
+    const event = new PointerEvent('pointermove', { pointerId: window.testPointerId, pointerType: 'mouse', buttons: pressed });
+    Object.defineProperties(event, { movementX: { value: x }, movementY: { value: y } });
+    window.dispatchEvent(event);
+  }, { x: dx, y: dy, pressed: buttons });
+}
+
+async function mouseCenter(locator) {
+  const bounds = await locator.boundingBox();
+  assert(bounds, '目标控件不可见');
+  return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+}
+
+async function verifyAnimationInput() {
+  const play = page.locator('#clip-play');
+  const timeline = page.locator('#clip-time');
+  assert.equal(await play.getAttribute('aria-pressed'), 'false');
+  assert(await page.locator('#clip-select option').count() >= 2);
+  const duration = Number(await timeline.getAttribute('max'));
+  const track = await timeline.boundingBox();
+  const thumb = { x: track.x + 7, y: track.y + track.height / 2 };
+  const playButton = await mouseCenter(play);
+
+  await page.mouse.move(195, 195);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(213, 203, { steps: 4 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForFunction(() => !document.pointerLockElement);
+
+  const before = (await page.evaluate(pixels)).hash;
+  await page.mouse.click(playButton.x, playButton.y);
+  await page.waitForFunction(() => document.querySelector('#clip-time').valueAsNumber > 0.10);
+  await page.waitForFunction(() => parseInt(document.querySelector('#viewport-fps').textContent, 10) > 0, null, { timeout: 4000 });
+  assert.notEqual((await page.evaluate(pixels)).hash, before);
+  await page.mouse.click(playButton.x, playButton.y);
+  assert.equal(await play.getAttribute('aria-pressed'), 'false');
+
+  await page.mouse.move(thumb.x, thumb.y);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.34, thumb.y, { steps: 8 });
+  assert(Number(await timeline.inputValue()) > duration * 0.25, '拖动未即时更新时间');
+  await page.mouse.move(track.x + track.width * 0.73, thumb.y, { steps: 8 });
+  await page.mouse.up();
+  const position = Number(await timeline.inputValue());
+  assert(position > duration * 0.65 && position < duration * 0.8);
+  await page.waitForTimeout(200);
+  assert.equal(Number(await timeline.inputValue()), position);
+  assert.equal(await play.getAttribute('aria-pressed'), 'false');
+  await page.screenshot({ path: join(output, 'viewer-timeline.png') });
+  await page.locator('#clip-select').selectOption('1');
+  assert.equal(Number(await timeline.inputValue()), 0);
+}
+
+async function visiblePoint(kind, outward = false) {
+  return page.evaluate(({ type, side }) => {
+    const source = document.querySelector('#canvas');
+    const clone = document.createElement('canvas');
+    clone.width = source.clientWidth;
+    clone.height = source.clientHeight;
+    const context = clone.getContext('2d', { willReadFrequently: true });
+    context.drawImage(source, 0, 0, clone.width, clone.height);
+    const { data } = context.getImageData(0, 0, clone.width, clone.height);
+    const panelAt = (column, row) => {
+      const pixel = (row * clone.width + column) * 4;
+      return data[pixel] > 124 && data[pixel] - data[pixel + 2] > 40 && data[pixel] > data[pixel + 1] * 1.1;
+    };
+    const top = type === 'ring' ? clone.height / 2 - 60 : clone.height * 0.1;
+    const bottom = type === 'ring' ? clone.height / 2 + 60 : clone.height * 0.9;
+    for (let row = Math.ceil(top); row < bottom; row++) {
+      for (let col = Math.ceil(clone.width * 0.22); col < clone.width * 0.78; col++) {
+        const pixel = (row * clone.width + col) * 4;
+        const [red, green, blue] = data.slice(pixel, pixel + 3);
+        if (type === 'ring' && Math.abs(col - clone.width / 2) < 60 && red < 100 && green > 85 && green < 165 && blue > 211) return { x: col, y: row };
+        if (type === 'panel' && panelAt(col, row) && panelAt(col - 5, row) && panelAt(col + 5, row) &&
+          panelAt(col, row - 5) && panelAt(col, row + 5) &&
+          Math.hypot(col - clone.width / 2, row - clone.height / 2) > 67 &&
+          (side ? col > clone.width / 2 + 40 : col < clone.width / 2 - 40)) return { x: col, y: row };
+      }
+    }
+    return null;
+  }, { type: kind, side: outward });
+}
+
+try {
+  await verifyPreviewReadiness();
+  await verifyHostedSwitch();
+  const formats = ['plain.glb', 'duck.glb', 'meshopt.glb', 'textured.gltf', 'vCube.fbx', 'animated-fbx.fbx',
+    'textured.obj', 'ascii.stl', 'slotted_disk.stl', 'portalgun.3ds'];
+  for (const name of mode === '--interactions-only' ? [] : formats) {
+    network.length = 0;
+    const status = await openModel(name);
+    await flatStage();
+    const image = await page.evaluate(pixels);
+    assert(image.visible > 90, `${name}: insufficient model pixels ${image.visible}`);
+    if (name === 'textured.gltf') assert(network.some((url) => url.endsWith('/panel.bin')) && network.some((url) => url.endsWith(texturePath)));
+    if (name === 'textured.obj') assert(network.some((url) => url.endsWith('/panel.mtl')) && network.some((url) => url.endsWith(texturePath)));
+    if (name === 'duck.glb') assert(network.some((url) => url.includes('/draco/')));
+    if (name === 'animated-fbx.fbx') {
+      assert(!status.endsWith('animations=0'));
+      await verifyAnimationInput();
+    }
+    assert(network.every((url) => url.startsWith(origin)));
+    results.push({ name, status, visible: image.visible });
+    console.log(`${name}: ${image.visible} model pixels; ${status}`);
+  }
+
+  await openModel('duck.glb');
+  await page.screenshot({ path: join(output, 'viewer-540.png') });
+  assert(await page.locator('#animation-preview').isHidden());
+  assert.equal(await page.locator('#framing').count(), 0);
+  const sky = await page.evaluate(pixels);
+  await flatStage();
+  const original = await page.evaluate(pixels);
+  assert.notEqual(original.hash, sky.hash);
+  await page.locator('#view-options summary').click();
+  assert.equal(await page.getByText('取景留白', { exact: true }).count(), 0);
+  await page.locator('#view-options summary').click();
+  await page.locator('#reset-view').click();
+  await page.waitForTimeout(100);
+  const beforeWheel = (await page.evaluate(pixels)).visible;
+  await page.mouse.move(260, 235);
+  await page.mouse.wheel(0, 360);
+  await page.waitForTimeout(120);
+  assert((await page.evaluate(pixels)).visible < beforeWheel);
+  const beforeAltDolly = (await page.evaluate(pixels)).visible;
+  await page.keyboard.down('Alt');
+  await page.mouse.down({ button: 'right' });
+  await page.waitForFunction(() => !document.querySelector('#drag-cursor').hidden, null, { timeout: 5000 });
+  await relativeMotion(80, 0, 2);
+  await page.waitForTimeout(120);
+  assert((await page.evaluate(pixels)).visible < beforeAltDolly);
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.up('Alt');
+  await page.waitForFunction(() => !document.pointerLockElement);
+  await page.locator('#view-angles').click();
+  await page.locator('[data-view="right"]').click();
+  await page.waitForTimeout(350);
+  assert.equal(await page.locator('[data-view="right"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#projection span').textContent(), 'Right');
+  const gizmo = await page.locator('#orientation-surface').boundingBox();
+  await page.mouse.move(gizmo.x + gizmo.width / 2, gizmo.y + gizmo.height / 2);
+  assert.equal(await page.locator('#canvas').getAttribute('title'), '切换透视／正交');
+  await page.mouse.click(gizmo.x + gizmo.width / 2, gizmo.y + gizmo.height / 2);
+  await page.waitForFunction(() => document.querySelector('#projection').getAttribute('aria-pressed') === 'true');
+  assert.equal(await page.locator('#projection').getAttribute('aria-pressed'), 'true');
+  await page.mouse.move(250, 245);
+  const beforePan = (await page.evaluate(pixels)).hash;
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(284, 250, { steps: 10 });
+  await page.mouse.up({ button: 'middle' });
+  await page.waitForTimeout(120);
+  assert.notEqual((await page.evaluate(pixels)).hash, beforePan);
+  const beforeRotate = (await page.evaluate(pixels)).hash;
+  await page.mouse.move(240, 240);
+  await page.mouse.down();
+  await page.mouse.move(260, 205, { steps: 4 });
+  await page.waitForFunction(() => document.pointerLockElement?.id === 'canvas' && !document.querySelector('#drag-cursor').hidden,
+    null, { timeout: 5000 });
+  const wrapped = await page.evaluate(() => {
+    const cursor = document.querySelector('#drag-cursor');
+    const before = new DOMMatrix(cursor.style.transform).m42;
+    const movement = new PointerEvent('pointermove', { pointerId: window.testPointerId, pointerType: 'mouse', buttons: 1 });
+    Object.defineProperties(movement, { movementX: { value: 18 }, movementY: { value: -Math.floor(before) - 20 } });
+    window.dispatchEvent(movement);
+    const after = new DOMMatrix(cursor.style.transform).m42;
+    return { before, after, height: document.querySelector('#canvas').clientHeight, hidden: cursor.hidden,
+      drawn: cursor.getBoundingClientRect().height > 0 && new DOMMatrix(getComputedStyle(cursor).transform).m42 === after };
+  });
+  assert(!wrapped.hidden && wrapped.drawn && wrapped.after > wrapped.height - 23 && wrapped.after < wrapped.height - 18, JSON.stringify(wrapped));
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: join(output, 'viewer-wrap.png') });
+  const edgeImage = (await page.evaluate(pixels)).hash;
+  await relativeMotion(49, 19, 1);
+  await page.waitForTimeout(150);
+  assert.notEqual((await page.evaluate(pixels)).hash, edgeImage);
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.pointerLockElement && document.querySelector('#drag-cursor').hidden);
+  await page.waitForTimeout(160);
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeRotate);
+  await page.locator('#view-options summary').click();
+  await page.locator('#auto-rotate').click();
+  const beforeSpin = (await page.evaluate(pixels)).hash;
+  await page.waitForTimeout(280);
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeSpin);
+  await page.locator('#auto-rotate').click();
+  await page.locator('#view-options summary').click();
+  await page.locator('#reset-view').click();
+  await page.locator('#view-options summary').click();
+  for (const mode of ['wireframe', 'normals', 'solid', 'textured']) {
+    await page.locator(`[data-mode="${mode}"]`).click();
+    assert.equal(await page.locator(`[data-mode="${mode}"]`).getAttribute('aria-pressed'), 'true');
+  }
+  await page.locator('#view-options summary').click();
+  await page.locator('#toggle-light').click();
+  assert.equal(await page.locator('#toggle-light').getAttribute('aria-pressed'), 'false');
+  await page.locator('#toggle-light').click();
+
+  await openModel('plain.glb');
+  const first = await visiblePoint('panel');
+  const second = await visiblePoint('panel', true);
+  assert(first && second, 'visible surface points not found');
+  await page.mouse.click(first.x, first.y);
+  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'pivot' && event.kind === 'surface'), null, { timeout: 5000 });
+  await page.mouse.dblclick(second.x, second.y);
+  const center = await page.waitForFunction(() => window.previewEvents.find((event) => event.type === 'pivot' && event.kind === 'centroid')).then((handle) => handle.jsonValue());
+  assert(center.point.every((value) => Math.abs(value) < 1e-6));
+  await page.screenshot({ path: join(output, 'viewer-pivot.png') });
+  const ring = await visiblePoint('ring');
+  assert(ring, 'blue ring not rendered');
+  await page.mouse.move(ring.x, ring.y);
+  assert.match(await page.locator('#canvas').getAttribute('title'), /轴旋转/);
+  const beforeGrip = (await page.evaluate(pixels)).hash;
+  await page.mouse.down();
+  await page.mouse.move(ring.x + 44, ring.y + 18, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'pivot' && event.kind.startsWith('axis-')));
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeGrip);
+
+  await page.locator('#reset-view').click();
+  await page.locator('#view-angles').click();
+  await page.locator('[data-view="front"]').click();
+  await page.waitForTimeout(340);
+  await page.locator('[data-tool="move"]').click();
+  assert.equal(await page.locator('[data-tool][aria-pressed="true"]').count(), 1);
+  await page.screenshot({ path: join(output, 'viewer-move.png') });
+  await page.mouse.move(315, 240);
+  assert.equal(await page.locator('#canvas').getAttribute('title'), 'X 轴平移');
+  const beforeMove = (await page.evaluate(pixels)).hash;
+  await page.mouse.down();
+  await page.mouse.move(343, 240, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.pointerLockElement);
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeMove);
+
+  await page.locator('#reset-view').click();
+  await page.locator('#canvas').focus();
+  await page.keyboard.press('r');
+  assert.equal(await page.locator('[data-tool="scale"]').getAttribute('aria-pressed'), 'true');
+  await page.screenshot({ path: join(output, 'viewer-scale.png') });
+  await page.mouse.move(270, 240);
+  assert.equal(await page.locator('#canvas').getAttribute('title'), '等比缩放');
+  const beforeScale = (await page.evaluate(pixels)).hash;
+  await page.mouse.down();
+  await page.mouse.move(270, 276, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.pointerLockElement);
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeScale);
+  await page.keyboard.press('e');
+  assert.equal(await page.locator('[data-tool="rotate"]').getAttribute('aria-pressed'), 'true');
+
+  await page.locator('#view-options summary').click();
+  const menu = await page.locator('.render-panel').boundingBox();
+  const menuRows = await page.locator('.render-panel button').evaluateAll((buttons) => buttons.map((button) => {
+    const bounds = button.getBoundingClientRect();
+    return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, scrollWidth: button.scrollWidth };
+  }));
+  assert(menuRows.length === 7 && menuRows.every((row, index) => row.width > 90 && row.width >= row.scrollWidth &&
+    row.x >= menu.x && row.y >= menu.y && row.height >= 25 && (!index || row.y >= menuRows[index - 1].y + menuRows[index - 1].height)));
+  await page.screenshot({ path: join(output, 'viewer-render-menu.png') });
+
+  await openModel('animated-fbx.fbx');
+  if (mode === '--interactions-only') await verifyAnimationInput();
+  await page.locator('#clip-select').selectOption('0');
+  await page.setViewportSize({ width: 172, height: 420 });
+  await page.waitForTimeout(140);
+  const bounds = await page.locator('#animation-preview').boundingBox();
+  assert(bounds.x >= 0 && bounds.x + bounds.width <= 172);
+  const fpsBounds = await page.locator('#viewport-fps').boundingBox();
+  assert(fpsBounds.y + fpsBounds.height < bounds.y);
+  assert(await page.locator('#animation-preview output').evaluate((field) => field.scrollWidth <= field.clientWidth));
+  assert((await page.evaluate(pixels)).visible > 90);
+  await page.screenshot({ path: join(output, 'viewer-172.png') });
+
+  await page.evaluate(() => {
+    const context = document.querySelector('#canvas').getContext('webgl2');
+    window.previewContextTest = context.getExtension('WEBGL_lose_context');
+    window.previewContextTest.loseContext();
+  });
+  await page.waitForFunction(() => document.querySelector('#error').textContent.includes('等待恢复'));
+  await page.evaluate(() => window.previewContextTest.restoreContext());
+  await page.waitForFunction(() => !document.querySelector('#error').textContent);
+  await page.waitForTimeout(200);
+  assert((await page.evaluate(pixels)).visible > 90);
+
+  await page.setViewportSize({ width: 256, height: 256 });
+  await openModel('duck.glb', 'thumbnail');
+  assert((await page.evaluate(pixels)).transparent > 1000);
+  await page.screenshot({ path: join(output, 'thumbnail-256.png'), omitBackground: true });
+  await page.goto(`${origin}/index.html?mode=interactive&model=/fixtures/broken.gltf`);
+  await page.waitForFunction(() => window.__viewerStatus?.startsWith('error|'));
+  assert(await page.locator('#loading').isHidden());
+  assert(await page.locator('#error').isVisible());
+  assert.deepEqual(exceptions, []);
+  console.log('Scene View, clips, Pivot, cursor wrapping, WebGL restoration, thumbnails, and malformed model: passed');
+  if (mode !== '--interactions-only') await writeFile(join(output, 'browser-results.json'), JSON.stringify({ models: results, ui: 'passed', previewReadiness: 'passed', hotSwap: 'passed', clips: 'passed', pivot: 'passed', cursorWrap: 'passed', webglRestoration: 'passed', thumbnail: 'passed', malformed: 'passed' }, null, 2));
+} finally {
+  await browser.close();
+  await new Promise((done) => server.close(done));
+}

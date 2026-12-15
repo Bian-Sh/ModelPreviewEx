@@ -1,12 +1,14 @@
 import { parseViewerParams } from './params.js';
-import { startViewer } from './interactive-viewer.js';
+import { normalizePadding } from './camera-framing.js';
+import { showViewerError, startViewer } from './interactive-viewer.js';
 import './styles.css';
 
-// Status readable by the host via ExecuteScriptAsync (postMessage channel turned
-// out unreliable in the shell). Updated through the viewer lifecycle.
-window.__viewerStatus = 'main-start';
-
 const params = parseViewerParams(window.location.search);
+const settings = new URLSearchParams(window.location.search);
+const value = settings.get('padding');
 const canvas = document.getElementById('canvas');
 const container = document.getElementById('app');
-startViewer({ canvas, container, params });
+startViewer({ canvas, container, params, hostBridge: settings.get('hosted') === '1' ? window.chrome?.webview : undefined, preferences: {
+  padding: normalizePadding(value?.trim() ? Number(value) : undefined),
+  autoRotate: settings.get('autoRotate') === 'true',
+} }).catch((error) => showViewerError(container, error));

@@ -1,10 +1,17 @@
 import {
-  WebGLRenderer, Scene, PerspectiveCamera, Color, Box3, Vector3,
-  AnimationMixer, Clock,
+  WebGLRenderer, Scene, PerspectiveCamera, Box3, Vector3,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { computeFraming } from './camera-framing.js';
-import { applyRenderMode } from './render-modes.js';
+import { DEFAULT_PADDING } from './camera-framing.js';
+import { createViewControls } from './view-controls.js';
+import { bindPreviewToolbar } from './preview-toolbar.js';
+import { createOrientationGizmo } from './orientation-gizmo.js';
+import { createSceneEnvironment } from './scene-environment.js';
+import { createAnimationPlayer, bindAnimationPreview } from './animation-preview.js';
+import { createPivotHandle } from './pivot-handle.js';
+import { createContinuousDrag } from './continuous-drag.js';
+import { createFrameRateMeter } from './frame-rate.js';
+import { applyRenderMode, disposeModel } from './render-modes.js';
 import { setupLighting } from './lighting.js';
 import { loadModel } from './model-loader.js';
 import { signalThumbnailReady } from './thumbnail.js';
@@ -30,36 +37,28 @@ function countVertices(root) {
   return v;
 }
 
-function buildToolbar(container, { onRenderMode, onToggleLight }) {
-  const toolbar = container.querySelector('#toolbar');
-  toolbar.innerHTML = '';
-  for (const mode of ['textured', 'solid', 'wireframe', 'normals']) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = mode;
-    btn.addEventListener('click', () => onRenderMode(mode));
-    toolbar.appendChild(btn);
-  }
-  const lightBtn = document.createElement('button');
-  lightBtn.type = 'button';
-  lightBtn.textContent = 'toggle light';
-  lightBtn.addEventListener('click', () => onToggleLight());
-  toolbar.appendChild(lightBtn);
-}
-
 function showError(container, message) {
   const el = container.querySelector('#error');
   el.textContent = message || '';
   el.style.display = message ? 'block' : 'none';
 }
 
-// Boots the renderer/scene/camera, loads the model, and either renders a single
-// frame (thumbnail mode) or runs an interactive loop with a toolbar.
-export async function startViewer({ canvas, container, params }) {
+export function showViewerError(container, error, request) {
+  const message = String(error?.message ?? error);
+  window.__viewerStatus = 'error|' + message;
+  container.querySelector('#loading').hidden = true;
+  showError(container, `无法预览模型：${message}`);
+  reportToHost('error', { message, request });
+}
+
+export async function startViewer({ canvas, container, params, hostBridge, preferences = { padding: DEFAULT_PADDING, autoRotate: false } }) {
   window.__viewerStatus = 'viewer-starting';
   const isThumbnail = params.mode === 'thumbnail';
+  const loading = container.querySelector('#loading');
+  const still = container.querySelector('#preview-still');
+  if (isThumbnail) loading.hidden = true;
   const renderer = new WebGLRenderer({
-    canvas, antialias: true, preserveDrawingBuffer: true, alpha: isThumbnail,
+    canvas, antialias: true, preserveDrawingBuffer: true, alpha: isThumbnail, logarithmicDepthBuffer: !isThumbnail,
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
@@ -73,94 +72,307 @@ export async function startViewer({ canvas, container, params }) {
     const app = document.getElementById('app');
     if (app) app.style.background = 'transparent';
   }
-  else
-  {
-    scene.background = new Color(0x222222);
-  }
 
   const camera = new PerspectiveCamera(45, 1, 0.01, 5000);
 
-  const lighting = setupLighting(scene, renderer, { enabled: true });
+  let lighting;
+  try {
+    lighting = setupLighting(scene, renderer, { enabled: true });
+  } catch (error) {
+    renderer.dispose();
+    throw error;
+  }
 
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
+  controls.enableDamping = !isThumbnail;
+  controls.autoRotateSpeed = 0.5;
+  controls.enabled = false;
+  let view = null;
+  let disposeToolbar = null;
+  let gizmo = null;
+  const { padding } = preferences;
+  let autoRotate = preferences.autoRotate;
+  let modelRoot = null;
+  let player = null;
+  let timeline = null;
+  let environment = null;
+  let handle = null;
+  let drag = null;
+  let fps = null;
+  let raf = 0;
+  let readinessFrame = 0;
+  let lastTime = 0;
+  let lost = false;
+  let loaded = false;
+  let hasFrame = false;
+  let activeRequest = 0;
+  let activeLoad = null;
+  let status;
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  let animateUntil = 0;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+
+  function report(type, data = {}) {
+    reportToHost(type, { ...data, request: activeRequest });
+  }
+
+  function showPhase(phase, message) {
+    if (isThumbnail) return;
+    loading.textContent = message;
+    report(phase);
+  }
+
+  function requestRender() {
+    if (!raf && !signal.aborted && !isThumbnail && !lost && loaded) raf = requestAnimationFrame(tick);
+  }
 
   function resize() {
-    const w = container.clientWidth || 1;
-    const h = container.clientHeight || 1;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (!w || !h || (w === viewportWidth && h === viewportHeight)) return;
+    viewportWidth = w;
+    viewportHeight = h;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    if (view && camera.aspect !== w / h) view.reframe(w / h);
+    else {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    requestRender();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(container);
   resize();
 
-  let raf = 0;
   window.__frames = 0;
-  let mixer = null;
-  const clock = new Clock();
-  const tick = () => {
-    window.__frames++;
-    if (mixer) mixer.update(clock.getDelta());
-    controls.update();
-    renderer.render(scene, camera);
-    if (params.mode === 'interactive') raf = requestAnimationFrame(tick);
-  };
-
-  let modelRoot = null;
-  if (params.model) {
+  function tick(timestamp) {
+    raf = 0;
+    if (signal.aborted || lost) return;
+    const delta = lastTime ? Math.min((timestamp - lastTime) / 1000, 0.05) : 0;
+    lastTime = timestamp;
     try {
-      window.__viewerStatus = 'loading:' + params.model;
-      modelRoot = await loadModel(params.model);
+      if (player?.playing) { player.update(delta); timeline.update(); }
+      const flying = handle.flight(delta);
+      view.update(timestamp, delta);
+      const lens = view.renderCamera();
+      environment.update(controls.target, controls.getDistance());
+      renderer.render(scene, lens);
+      handle.render(renderer, lens);
+      gizmo.render(renderer, lens);
+      window.__frames++;
+      hasFrame = true;
+      if (!loading.hidden && !readinessFrame) {
+        readinessFrame = requestAnimationFrame(() => {
+          readinessFrame = 0;
+          if (signal.aborted || lost) return;
+          loading.hidden = true;
+          still.hidden = true;
+          window.__viewerStatus = status;
+          report('preview-ready');
+        });
+      }
+      fps.frame();
+      if (flying || player?.playing || controls.autoRotate || view.isTransitioning || timestamp < animateUntil) requestRender();
+    } catch (error) {
+      releaseModel();
+      showViewerError(container, error, activeRequest);
+    }
+  }
+
+  function releaseModel(preserveFrame = true) {
+    if (!isThumbnail && preserveFrame && hasFrame && still.hidden) {
+      still.width = canvas.width;
+      still.height = canvas.height;
+      still.getContext('2d').drawImage(canvas, 0, 0);
+      still.hidden = false;
+    }
+    hasFrame = false;
+    loaded = false;
+    activeLoad?.abort();
+    activeLoad = null;
+    cancelAnimationFrame(raf);
+    cancelAnimationFrame(readinessFrame);
+    raf = readinessFrame = lastTime = animateUntil = 0;
+    disposeToolbar?.();
+    timeline?.dispose();
+    fps?.dispose();
+    player?.dispose();
+    drag?.dispose();
+    handle?.dispose();
+    gizmo?.dispose();
+    view?.dispose();
+    controls.autoRotate = false;
+    controls.enabled = false;
+    if (modelRoot) {
+      scene.remove(modelRoot);
+      disposeModel(modelRoot);
+    }
+    environment?.dispose();
+    disposeToolbar = timeline = fps = player = drag = handle = gizmo = view = modelRoot = environment = null;
+    container.querySelector('#toolbar').hidden = true;
+    container.querySelector('#animation-preview').hidden = true;
+  }
+
+  function dispose() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    releaseModel(false);
+    ro.disconnect();
+    controls.removeEventListener('change', requestRender);
+    controls.dispose();
+    lighting.dispose();
+    renderer.dispose();
+    if (!lost) renderer.forceContextLoss();
+  }
+
+  controls.addEventListener('change', requestRender);
+  window.addEventListener('pagehide', dispose, { once: true, signal });
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    lost = true;
+    drag?.finish();
+    cancelAnimationFrame(raf);
+    cancelAnimationFrame(readinessFrame);
+    raf = 0;
+    readinessFrame = 0;
+    lastTime = 0;
+    showError(container, '3D 渲染暂时中断，正在等待恢复。');
+    report('webgl-context-lost');
+  }, { signal });
+  canvas.addEventListener('webglcontextrestored', () => {
+    lost = false;
+    if (!window.__viewerStatus.startsWith('error|')) showError(container, '');
+    if (loaded && isThumbnail) renderer.render(scene, camera);
+    requestRender();
+  }, { signal });
+
+  async function openModel(url) {
+    releaseModel();
+    showError(container, '');
+    const modelLoad = new AbortController();
+    activeLoad = modelLoad;
+    loading.hidden = isThumbnail;
+    try {
+      window.__viewerStatus = 'loading:' + url;
+      showPhase('preview-reading', '正在读取模型文件…');
+      const root = await loadModel(url, {
+        signal: modelLoad.signal,
+        onParse() { showPhase('preview-parsing', '正在解析模型与资源…'); },
+      });
+      if (modelLoad.signal.aborted) { disposeModel(root); return; }
+      modelRoot = root;
+      if (!isThumbnail) {
+        window.__viewerStatus = 'preparing';
+        showPhase('preview-preparing', '正在准备 3D 场景…');
+      }
       scene.add(modelRoot);
       const box = new Box3().setFromObject(modelRoot);
+      if (box.isEmpty() || ![...box.min, ...box.max].every(Number.isFinite)) throw new Error('模型没有可预览的几何。');
       const boxSize = new Vector3();
       box.getSize(boxSize);
-      const frame = computeFraming(box, { fovDegrees: camera.fov, aspect: camera.aspect });
-      // Adaptive near/far so any model scale fits the depth frustum. A fixed far
-      // plane (e.g. 5000) clips large models and makes them invisible.
-      camera.near = Math.max(frame.distance / 1000, 1e-4);
-      camera.far = frame.distance * 100;
-      camera.position.copy(frame.position);
-      controls.target.copy(frame.target);
-      camera.lookAt(frame.target);
-      camera.updateProjectionMatrix();
-      controls.update();
-      const animations = modelRoot.userData.__animations || [];
-      if (animations.length > 0 && !isThumbnail) {
-        mixer = new AnimationMixer(modelRoot);
-        mixer.clipAction(animations[0]).play();
+      view = createViewControls(camera, controls, box, isThumbnail ? DEFAULT_PADDING : padding);
+      const distance = controls.getDistance();
+      const animations = modelRoot.userData.__animations ?? [];
+      const vertices = countVertices(modelRoot);
+      status = 'loaded|size=' + boxSize.toArray().map((dimension) => dimension.toPrecision(4)).join(',') +
+        '|dist=' + distance.toPrecision(4) + '|verts=' + vertices + '|animations=' + animations.length;
+      report('loaded', { size: boxSize.toArray(), distance, vertices, animations: animations.length });
+      if (isThumbnail) {
+        if (!lost) {
+          renderer.render(scene, camera);
+          signalThumbnailReady();
+        }
+        window.__viewerStatus = status;
+      } else {
+        bindModelView(box, animations, modelLoad.signal);
+        window.__viewerStatus = 'rendering';
+        showPhase('preview-rendering', '正在渲染首帧…');
       }
-      window.__viewerStatus = 'loaded|size=' + boxSize.x.toFixed(2) + ',' + boxSize.y.toFixed(2) + ',' + boxSize.z.toFixed(2) + '|dist=' + frame.distance.toFixed(2) + '|verts=' + countVertices(modelRoot);
-      reportToHost('loaded', {
-        size: [boxSize.x, boxSize.y, boxSize.z],
-        distance: frame.distance,
-        vertices: countVertices(modelRoot),
-      });
+      loaded = true;
+      requestRender();
     } catch (err) {
-      window.__viewerStatus = 'error|' + (err.message || err);
-      showError(container, `Не удалось загрузить модель: ${err.message || err}`);
-      reportToHost('error', { message: String(err.message || err) });
+      if (modelLoad.signal.aborted) return;
+      if (isThumbnail) dispose();
+      else releaseModel();
+      showViewerError(container, err, activeRequest);
     }
-  } else {
-    window.__viewerStatus = 'no-model';
-    reportToHost('info', { message: 'no model param' });
   }
 
-  if (params.mode === 'thumbnail') {
-    renderer.render(scene, camera);
-    signalThumbnailReady();
-  } else {
-    buildToolbar(container, {
-      onRenderMode: (m) => { if (modelRoot) { applyRenderMode(modelRoot, m); } },
-      onToggleLight: () => lighting.setEnabled(!lighting.group.visible),
+  function bindModelView(box, animations, modelSignal) {
+    controls.enabled = true;
+    fps = createFrameRateMeter(container.querySelector('#viewport-fps'));
+    view.setAutoRotate(autoRotate);
+    environment = createSceneEnvironment(scene, box);
+    gizmo = createOrientationGizmo({ canvas, container, view, onChange: requestRender });
+    drag = createContinuousDrag(canvas, container.querySelector('#drag-cursor'));
+    handle = createPivotHandle({ canvas, model: modelRoot, box, view, drag, requestRender, onPivot(kind, point) {
+      report('pivot', { kind, point: point.toArray() });
+    } });
+    if (animations.length) {
+      player = createAnimationPlayer(modelRoot, animations);
+      timeline = bindAnimationPreview(container, animations, player, requestRender);
+    }
+    function frameModel(resetDirection) {
+      handle.reset();
+      if (resetDirection) view.reset();
+      else view.frame();
+      requestRender();
+    }
+    function wakeForDamping() {
+      animateUntil = performance.now() + 560;
+      requestRender();
+    }
+    canvas.addEventListener('pointermove', (event) => { if (event.buttons) wakeForDamping(); }, { signal: modelSignal });
+    canvas.addEventListener('wheel', wakeForDamping, { signal: modelSignal, passive: true });
+    canvas.addEventListener('keydown', (event) => {
+      if (event.code !== 'KeyF' || event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      frameModel(false);
+    }, { signal: modelSignal });
+    const save = () => report('settings', { padding, autoRotate });
+    disposeToolbar = bindPreviewToolbar(container, {
+      autoRotate,
+      light: lighting.group.visible,
+      onReset() { frameModel(true); },
+      onAutoRotate() { autoRotate = !autoRotate; view.setAutoRotate(autoRotate); requestRender(); save(); return autoRotate; },
+      onRenderMode(mode) { applyRenderMode(modelRoot, mode); requestRender(); },
+      onToggleSky() { const visible = environment.toggleSky(); requestRender(); return visible; },
+      onToggleGrid() { const visible = environment.toggleGrid(); requestRender(); return visible; },
+      onToggleHandles: handle.toggle,
+      onTool: handle.setTool,
+      canSelectTool: () => !handle.isNavigating,
+      onToggleLight() {
+        lighting.setEnabled(!lighting.group.visible);
+        requestRender();
+        return lighting.group.visible;
+      },
     });
-    tick();
   }
 
-  return {
-    renderer, scene, camera, controls,
-    dispose() { cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); renderer.dispose(); },
-  };
+  if (hostBridge && !isThumbnail) {
+    function receive(event) {
+      const message = event.data;
+      if (!Number.isSafeInteger(message?.request) || message.request <= activeRequest) return;
+      if (message.type !== 'preview-clear' && !(message.type === 'preview-open' && typeof message.model === 'string')) return;
+      activeRequest = message.request;
+      if (message.type === 'preview-open') void openModel(message.model);
+      else {
+        releaseModel();
+        showError(container, '');
+        loading.hidden = true;
+        window.__viewerStatus = 'idle';
+      }
+    }
+    hostBridge.addEventListener('message', receive);
+    signal.addEventListener('abort', () => hostBridge.removeEventListener('message', receive), { once: true });
+    reportToHost('preview-runtime-ready', { renderer: crypto.randomUUID() });
+  } else if (params.model) await openModel(params.model);
+  else {
+    window.__viewerStatus = 'no-model';
+    loading.hidden = true;
+    dispose();
+  }
+  return { renderer, scene, camera, controls, dispose };
 }

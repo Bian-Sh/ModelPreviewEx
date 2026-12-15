@@ -536,6 +536,35 @@ async function visiblePoint(kind, outward = false) {
   }, { type: kind, side: outward });
 }
 
+async function verifyHandleRotation() {
+  const ring = await visiblePoint('ring');
+  assert(ring, '未找到旋转环');
+  await page.mouse.move(ring.x, ring.y);
+  assert.match(await page.locator('#canvas').getAttribute('title'), /轴旋转/);
+  const beforeGrip = (await page.evaluate(pixels)).hash;
+  await page.mouse.down();
+  let fps;
+  try {
+    await page.mouse.move(ring.x + 12, ring.y + 5, { steps: 3 });
+    for (let step = 1; step <= 3; step++) {
+      const before = await page.evaluate(() => window.__frames);
+      if (await page.evaluate(() => Boolean(document.pointerLockElement))) await relativeMotion(8, 4, 1);
+      else await page.mouse.move(ring.x + 12 + step * 8, ring.y + 5 + step * 4);
+      await page.waitForFunction((frames) => window.__frames > frames, before, { timeout: 3000 });
+    }
+    fps = await page.locator('#viewport-frame-count').textContent();
+    assert.match(fps, /^(?:[1-9]\d*|<1) FPS$/, '旋转手柄已经出帧，应显示实际 FPS');
+    await page.screenshot({ path: join(output, 'viewer-handle-fps.png') });
+  } finally { await page.mouse.up(); }
+  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'pivot' && event.kind.startsWith('axis-')));
+  assert.notEqual((await page.evaluate(pixels)).hash, beforeGrip);
+  await page.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '渲染暂停');
+  const settled = await page.evaluate(() => window.__frames);
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.__frames), settled);
+  console.log(`旋转手柄拖动显示 ${fps}，放开后停止重绘并显示渲染暂停。`);
+}
+
 async function verifyViewer() {
   await verifyPreviewReadiness();
   await verifyHostedSwitch();
@@ -662,16 +691,7 @@ async function verifyViewer() {
   const center = await page.waitForFunction(() => window.previewEvents.find((event) => event.type === 'pivot' && event.kind === 'centroid')).then((handle) => handle.jsonValue());
   assert(center.point.every((value) => Math.abs(value) < 1e-6));
   await page.screenshot({ path: join(output, 'viewer-pivot.png') });
-  const ring = await visiblePoint('ring');
-  assert(ring, 'blue ring not rendered');
-  await page.mouse.move(ring.x, ring.y);
-  assert.match(await page.locator('#canvas').getAttribute('title'), /轴旋转/);
-  const beforeGrip = (await page.evaluate(pixels)).hash;
-  await page.mouse.down();
-  await page.mouse.move(ring.x + 44, ring.y + 18, { steps: 5 });
-  await page.mouse.up();
-  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'pivot' && event.kind.startsWith('axis-')));
-  assert.notEqual((await page.evaluate(pixels)).hash, beforeGrip);
+  await verifyHandleRotation();
 
   await page.locator('#reset-view').click();
   await page.locator('#view-angles').click();
@@ -753,8 +773,11 @@ async function verifyViewer() {
 }
 
 try {
-  if (mode === '--render-quality-only') await verifySoftwareResolution();
-  else await verifyViewer();
+  if (mode === '--render-quality-only') {
+    await openModel('plain.glb');
+    await verifyHandleRotation();
+    await verifySoftwareResolution();
+  } else await verifyViewer();
 } finally {
   await browser.close();
   await new Promise((done) => server.close(done));

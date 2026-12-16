@@ -7,12 +7,39 @@
       Name="3D Model Preview"
       Manufacturer="ModelPreviewer"
       Language="1033"
+      Codepage="936"
       Version="$(var.ProductVersion)"
       UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />
 
     <Media Id="1" Cabinet="modelpreviewer.cab" EmbedCab="yes" />
+
+    <!-- 只由本产品的检查动作关闭专用宿主，不让重启管理器代为关闭其他应用。 -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <Property Id="MODELPREVIEW_CLOSE_APPROVED" Secure="yes" />
+    <Binary Id="PreviewHostActions" SourceFile="$(sys.SOURCEFILEDIR)PreviewHostActions\bin\x64\Release\ModelPreviewer.Installer.CA.dll" />
+    <CustomAction Id="CA_DetectPreviewHosts" BinaryRef="PreviewHostActions" DllEntry="DetectPreviewHosts" Return="check" />
+    <CustomAction Id="CA_ClosePreviewHosts" BinaryRef="PreviewHostActions" DllEntry="ClosePreviewHosts" Return="check" />
+
+    <UI>
+      <Dialog Id="ClosePreviewHostDlg" Width="344" Height="127" Title="[ProductName] 安装">
+        <Control Id="Message" Type="Text" X="16" Y="15" Width="312" Height="63" Text="ModelPreviewEx 的预览仍在运行。关闭并继续会暂时中断模型预览，但不会关闭资源管理器或其他应用。选择取消可保留当前安装。" />
+        <Control Id="Continue" Type="PushButton" X="189" Y="99" Width="78" Height="18" Text="关闭并继续" Default="yes">
+          <Publish Property="MODELPREVIEW_CLOSE_APPROVED" Value="1" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="275" Y="99" Width="54" Height="18" Text="取消" Cancel="yes">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+    </UI>
+
+    <InstallUISequence>
+      <Custom Action="CA_DetectPreviewHosts" After="CostFinalize" Condition='UILevel &gt;= 4 AND (Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE="ALL")' />
+      <Show Dialog="ClosePreviewHostDlg" Before="ExecuteAction" Condition="PreviewHostCloseNeeded = 1" />
+    </InstallUISequence>
 
     <Feature Id="ProductFeature" Title="3D Model Preview" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
@@ -45,6 +72,7 @@
         Return="ignore" />
 
     <InstallExecuteSequence>
+      <Custom Action="CA_ClosePreviewHosts" Before="InstallValidate" Condition='(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE="ALL")' />
       <Custom Action="CA_InstallWebView2" After="InstallFiles" Condition="NOT WV2RUNTIME" />
       <Custom Action="CA_Register" After="CA_InstallWebView2" Condition="NOT Installed AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="CA_Unregister" Before="RemoveFiles" Condition='REMOVE="ALL"' />

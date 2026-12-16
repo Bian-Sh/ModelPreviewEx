@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\installer\PreviewHostActions\ModelPreviewer.Installer.csproj" />
     <ProjectReference Include="..\..\src\ModelPreviewer.Shell\ModelPreviewer.Shell.csproj" />
   </ItemGroup>
 

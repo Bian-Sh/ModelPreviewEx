@@ -16,6 +16,9 @@ try {
 } finally { Pop-Location }
 
 Write-Host "==> 2/5 shell (Release, x64)"
+dotnet build "$PSScriptRoot/PreviewHostActions/ModelPreviewer.Installer.csproj" -c Release -p:Platform=x64
+if ($LASTEXITCODE -ne 0) { throw "安装器动作构建失败。" }
+
 # Build the Register project directly with -p:Platform=x64 so the output is
 # deterministically bin/x64/Release (the .wxs Source paths expect it). The
 # solution has no Release|x64 config, and building it without a platform lands

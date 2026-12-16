@@ -21,8 +21,8 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h5v-5H4zM15 9h5V4h-5zM9 15l6-6M4 15V7m5 13h8"/></svg>
           </button>
         </div>
-        <div class="tool-group overlay" role="group" aria-label="场景显示">
-        <button id="reset-view" type="button" title="取景并复位 (F)" aria-label="取景并复位">
+        <div class="tool-group overlay scene-tools" role="group" aria-label="场景显示">
+        <button id="reset-view" type="button" title="恢复默认视角" aria-label="恢复默认视角">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M12 7l5 3v5l-5 3-5-3v-5zM7 10l5 3 5-3m-5 3v5"/></svg>
         </button>
         <button id="toggle-grid" type="button" title="场景网格" aria-label="场景网格" aria-pressed="true">
@@ -51,6 +51,26 @@
             </section>
           </div>
         </details>
+        </div>
+        <div id="help-about" class="tool-group overlay">
+          <button id="help-toggle" type="button" title="帮助与关于" aria-label="帮助与关于" aria-controls="help-panel" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3m.1 4h.01"/></svg>
+          </button>
+          <section id="help-panel" class="overlay" aria-labelledby="help-heading" hidden>
+            <h2 id="help-heading">预览操作</h2>
+            <dl>
+              <dt>单击模型</dt><dd>将表面命中点设为 Pivot</dd>
+              <dt>双击模型</dt><dd>将几何质心设为 Pivot</dd>
+              <dt><kbd>F</kbd></dt><dd>聚焦指向处，空白取景全场</dd>
+              <dt>滚轮</dt><dd>沿 Pivot 微调距离</dd>
+              <dt>左 <kbd>Alt</kbd> + 右键</dt><dd>上下拖动快速缩放</dd>
+            </dl>
+            <h2 class="about-heading">关于 ModelPreviewEx</h2>
+            <div class="about-details">
+              <span>版本 <span id="product-version">开发版</span></span>
+              <a href="https://github.com/Bian-Sh/ModelPreviewEx" target="_blank" rel="noopener noreferrer">项目主页</a>
+            </div>
+          </section>
         </div>
       </div>
       <div id="orientation" hidden>

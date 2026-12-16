@@ -1,6 +1,9 @@
 export function bindPreviewToolbar(container, callbacks) {
   const toolbar = container.querySelector('#toolbar');
-  const options = toolbar.querySelector('details');
+  const options = toolbar.querySelector('#view-options');
+  const help = toolbar.querySelector('#help-about');
+  const helpToggle = help.querySelector('#help-toggle');
+  const helpPanel = help.querySelector('#help-panel');
   const reset = toolbar.querySelector('#reset-view');
   const auto = toolbar.querySelector('#auto-rotate');
   const tools = [...toolbar.querySelectorAll('[data-tool]')];
@@ -8,6 +11,27 @@ export function bindPreviewToolbar(container, callbacks) {
   const abort = new AbortController();
   const listen = (element, event, handler) => element.addEventListener(event, handler, { signal: abort.signal });
   const pressed = (element, active) => element.setAttribute('aria-pressed', String(active));
+  let helpPinned = false;
+  function showHelp(open) {
+    helpPanel.hidden = !open;
+    helpToggle.setAttribute('aria-expanded', String(open));
+  }
+  help.querySelector('#product-version').textContent = import.meta.env.VITE_PRODUCT_VERSION || '开发版';
+  showHelp(false);
+  listen(help, 'pointerenter', (event) => { if (event.pointerType === 'mouse' && !options.open) showHelp(true); });
+  listen(help, 'pointerleave', () => { if (!helpPinned && !helpPanel.contains(document.activeElement)) showHelp(false); });
+  listen(helpToggle, 'click', () => {
+    helpPinned = !helpPinned;
+    if (helpPinned) options.open = false;
+    showHelp(helpPinned);
+  });
+  listen(help, 'keydown', (event) => {
+    if (event.key !== 'Escape' || helpPanel.hidden) return;
+    helpPinned = false;
+    showHelp(false);
+    helpToggle.focus();
+    event.preventDefault();
+  });
 
   pressed(auto, callbacks.autoRotate);
   options.open = false;
@@ -44,6 +68,15 @@ export function bindPreviewToolbar(container, callbacks) {
 
   listen(container, 'pointerdown', (event) => {
     if (!options.contains(event.target)) options.open = false;
+    if (!help.contains(event.target)) {
+      helpPinned = false;
+      showHelp(false);
+    }
+  });
+  listen(options, 'toggle', () => {
+    if (!options.open) return;
+    helpPinned = false;
+    showHelp(false);
   });
   listen(options, 'keydown', (event) => {
     if (event.key !== 'Escape' || !options.open) return;

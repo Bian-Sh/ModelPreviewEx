@@ -81,5 +81,23 @@ namespace ModelPreviewer.Shell.Tests
             Assert.Equal(Point.Empty, drag.Move(8, new Point(1, 0)));
             Assert.Equal(new Point(-1280, 500), cursor);
         }
+
+        [Fact]
+        public void DollyWrapsOnlyVerticallyAndExcludesTheWarpFromTheNextDelta()
+        {
+            var cursor = new Point(1910, 1069);
+            var drag = new RotationCursorDrag(() => Staggered, () => cursor, target => { cursor = target; return true; });
+
+            Assert.True(drag.Begin(9, verticalOnly: true));
+            Assert.Equal(Point.Empty, drag.Move(9, Point.Empty));
+            cursor = new Point(1919, 1069);
+            Assert.Equal(new Point(9, 0), drag.Move(9, Point.Empty));
+            Assert.Equal(new Point(1919, 1069), cursor);
+            cursor = new Point(1919, 1079);
+            Assert.Equal(new Point(0, 10), drag.Move(9, Point.Empty));
+            Assert.Equal(new Point(1919, 0), cursor);
+            cursor = new Point(1919, 6);
+            Assert.Equal(new Point(0, 6), drag.Move(9, Point.Empty));
+        }
     }
 }

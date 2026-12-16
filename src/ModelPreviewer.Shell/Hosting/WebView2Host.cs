@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -17,6 +19,7 @@ namespace ModelPreviewer.Shell.Hosting
         public const string ViewerOrigin = "https://viewer.app";
         // The selected model's parent folder is served from this virtual host.
         public const string ModelOrigin = "https://model.local";
+        private const string ProjectHome = "https://github.com/Bian-Sh/ModelPreviewEx";
 
         private readonly WebView2 webView;
         private readonly bool accelerated;
@@ -83,7 +86,7 @@ namespace ModelPreviewer.Shell.Hosting
                     CoreWebView2HostResourceAccessKind.Deny);
                 webView.CoreWebView2.NavigationStarting += (sender, args) => args.Cancel = !IsViewerPage(args.Uri);
                 webView.CoreWebView2.FrameNavigationStarting += (sender, args) => args.Cancel = true;
-                webView.CoreWebView2.NewWindowRequested += (sender, args) => args.Handled = true;
+                webView.CoreWebView2.NewWindowRequested += OpenProjectLink;
                 webView.CoreWebView2.DownloadStarting += (sender, args) => args.Cancel = true;
                 webView.CoreWebView2.PermissionRequested += (sender, args) => args.State = CoreWebView2PermissionState.Deny;
                 webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -96,6 +99,23 @@ namespace ModelPreviewer.Shell.Hosting
                     webView.Disposed -= OnDisposed;
                     profile.RemoveAfterExit(controllerRequested ? environment : null);
                 }
+            }
+        }
+
+        internal static bool CanOpenProjectLink(string url, bool userInitiated, bool viewerPage) =>
+            userInitiated && viewerPage && string.Equals(ProjectHome, url, StringComparison.Ordinal);
+
+        private void OpenProjectLink(object sender, CoreWebView2NewWindowRequestedEventArgs args)
+        {
+            args.Handled = true;
+            if (!CanOpenProjectLink(args.Uri, args.IsUserInitiated, IsViewerPage(webView.CoreWebView2.Source))) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(ProjectHome) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Win32Exception error)
+            {
+                PreviewLog.Info($"无法在默认浏览器打开项目主页：{error.Message}");
             }
         }
 

@@ -13,6 +13,8 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
   let gesture;
   let pending;
   let pendingTimer;
+  let leftAlt = false;
+  let rightAlt = false;
   const flyKeys = new Set();
 
   function highlight(part, selection) {
@@ -48,15 +50,16 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
   function startDrag(event) {
     if (!gesture || gesture.dragging) return;
     const { start, mode, grip } = gesture;
+    const wrap = mode === 'dolly' ? 'vertical' : gesture.handle?.kind === 'ring';
     gesture.dragging = true;
     drag.begin(event, (dx, dy) => {
       if (grip) grip(dx, dy);
-      else if (mode === 'dolly') view.dollyPixels(Math.abs(dx) > Math.abs(dy) ? dx : dy);
+      else if (mode === 'dolly') view.dollyPixels(dy);
       else if (mode === 'pan') view.panPixels(dx, dy);
       else if (mode === 'fly' && hasFlightDirection()) view.lookPixels(dx, dy);
       else view.orbitPixels(dx, dy, canvas.clientHeight);
       requestRender();
-    }, finishGesture, start, start.isTrusted && event.isTrusted && gesture.handle?.kind === 'ring');
+    }, finishGesture, start, start.isTrusted && event.isTrusted && wrap);
   }
 
   listen('pointerdown', (event) => {
@@ -66,7 +69,8 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
     const primary = event.button === 0 && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
     const hit = primary ? gizmo.pick(event, camera) : null;
     const handle = hit?.item;
-    const mode = event.button === 2 ? (event.altKey ? 'dolly' : view.isOrthographic ? 'pan' : 'fly') :
+    const zoom = event.altKey && (leftAlt || (!rightAlt && !event.getModifierState('AltGraph')));
+    const mode = event.button === 2 ? (zoom ? 'dolly' : view.isOrthographic ? 'pan' : 'fly') :
       event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey ? 'pan' : 'orbit';
     gesture = { pointer: event.pointerId, start: event, handle, mode, primary, dragging: false };
     if (!primary || handle) clearPending();
@@ -120,13 +124,23 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
   listen('pointerleave', () => { if (!gesture) highlight(null); });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault(), { signal });
   window.addEventListener('keydown', (event) => {
+    if (event.code === 'AltLeft') leftAlt = true;
+    if (event.code === 'AltRight') rightAlt = true;
     if (gesture?.mode !== 'fly' || !/^(Key[WASDQE]|ShiftLeft|ShiftRight)$/.test(event.code)) return;
     flyKeys.add(event.code);
     requestRender();
     event.preventDefault();
   }, { signal });
-  window.addEventListener('keyup', (event) => flyKeys.delete(event.code), { signal });
-  window.addEventListener('blur', () => { if (gesture && !gesture.dragging) finishGesture(); }, { signal });
+  window.addEventListener('keyup', (event) => {
+    flyKeys.delete(event.code);
+    if (event.code === 'AltRight') rightAlt = false;
+    if (event.code === 'AltLeft') leftAlt = false;
+    if (gesture?.mode === 'dolly' && (event.code === 'AltLeft' || !event.altKey)) drag.finish();
+  }, { signal });
+  window.addEventListener('blur', () => {
+    leftAlt = rightAlt = false;
+    if (gesture && !gesture.dragging) finishGesture();
+  }, { signal });
 
   const held = (key) => Number(flyKeys.has(key));
   const flightAxes = () => [held('KeyD') - held('KeyA'), held('KeyE') - held('KeyQ'), held('KeyW') - held('KeyS')];

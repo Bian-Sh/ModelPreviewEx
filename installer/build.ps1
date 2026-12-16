@@ -1,19 +1,24 @@
 # Builds the ModelPreviewer MSI end to end.
 # Run from the repo root:  powershell -ExecutionPolicy Bypass -File installer/build.ps1
 
-param([string]$ProductVersion)
+param([string]$ProductVersion = '0.3.7.0')
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."
 
 Write-Host "==> 1/5 viewer bundle"
+$previousViewerVersion = $env:VITE_PRODUCT_VERSION
 Push-Location "$root/src/ModelPreviewer.Viewer"
 try {
+    $env:VITE_PRODUCT_VERSION = $ProductVersion
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "viewer build failed" }
     node scripts/copy-to-shell.js
     if ($LASTEXITCODE -ne 0) { throw "copy-to-shell failed" }
-} finally { Pop-Location }
+} finally {
+    $env:VITE_PRODUCT_VERSION = $previousViewerVersion
+    Pop-Location
+}
 
 Write-Host "==> 2/5 shell (Release, x64)"
 dotnet build "$PSScriptRoot/PreviewHostActions/ModelPreviewer.Installer.csproj" -c Release -p:Platform=x64
@@ -81,8 +86,7 @@ if (-not (Test-Path $bootstrapper)) {
 
 Write-Host "==> 5/5 build MSI"
 New-Item -ItemType Directory -Force -Path "$PSScriptRoot/bin" | Out-Null
-$wixArguments = @('build', "$PSScriptRoot/ModelPreviewer.wxs", "$PSScriptRoot/WebFiles.wxs", '-o', "$PSScriptRoot/bin/ModelPreviewer.msi", '-arch', 'x64')
-if ($ProductVersion) { $wixArguments += @('-d', "ProductVersion=$ProductVersion") }
+$wixArguments = @('build', "$PSScriptRoot/ModelPreviewer.wxs", "$PSScriptRoot/WebFiles.wxs", '-o', "$PSScriptRoot/bin/ModelPreviewer.msi", '-arch', 'x64', '-d', "ProductVersion=$ProductVersion")
 wix @wixArguments
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
 

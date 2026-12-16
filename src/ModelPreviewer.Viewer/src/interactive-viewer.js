@@ -9,6 +9,7 @@ import { createOrientationGizmo } from './orientation-gizmo.js';
 import { createSceneEnvironment } from './scene-environment.js';
 import { createAnimationPlayer, bindAnimationPreview } from './animation-preview.js';
 import { createPivotHandle } from './pivot-handle.js';
+import { canvasPoint, pickMeshFocus } from './mesh-pivot.js';
 import { createPreviewScale } from './preview-scale.js';
 import { createContinuousDrag } from './continuous-drag.js';
 import { createFrameRateMeter } from './frame-rate.js';
@@ -422,30 +423,50 @@ export async function startViewer({ canvas, container, params, hostBridge, force
       player = createAnimationPlayer(modelRoot, animations);
       timeline = bindAnimationPreview(container, animations, player, requestRender);
     }
-    function frameModel(resetDirection) {
+    function resetView() {
       handle.reset();
       previewScale.reset();
       view.updateBounds();
-      if (resetDirection) view.reset();
-      else view.frame();
+      view.reset();
       requestRender();
     }
     function wakeForDamping() {
       animateUntil = performance.now() + 560;
       requestRender();
     }
-    canvas.addEventListener('pointermove', (event) => { if (event.buttons) wakeForDamping(); }, { signal: modelSignal });
-    canvas.addEventListener('wheel', wakeForDamping, { signal: modelSignal, passive: true });
-    canvas.addEventListener('keydown', (event) => {
-      if (event.code !== 'KeyF' || event.ctrlKey || event.metaKey || event.altKey) return;
+    let pointer;
+    const input = { signal: modelSignal };
+    function trackPointer(event) {
+      pointer = event;
+      if (event.buttons) wakeForDamping();
+    }
+    canvas.addEventListener('pointerenter', trackPointer, input);
+    canvas.addEventListener('pointermove', trackPointer, input);
+    canvas.addEventListener('pointerleave', () => { pointer = null; }, input);
+    canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
-      frameModel(false);
-    }, { signal: modelSignal });
+      event.stopImmediatePropagation();
+      if (handle.isNavigating) return;
+      view.zoomWheel(event.deltaY, event.deltaMode);
+      requestRender();
+    }, { ...input, capture: true, passive: false });
+    window.addEventListener('keydown', (event) => {
+      if (event.code !== 'KeyF' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || handle.isNavigating) return;
+      const onCanvas = pointer && document.elementFromPoint(pointer.clientX, pointer.clientY) === canvas;
+      if (event.target !== canvas && !(onCanvas && (event.target === document.body || event.target.closest?.('#toolbar')))) return;
+      event.preventDefault();
+      handle.reset();
+      const hit = onCanvas && pickMeshFocus(modelRoot, view.renderCamera(), canvasPoint(canvas, pointer), box);
+      if (hit) view.focus(hit.point, hit.bounds);
+      else view.focus();
+      report('pivot', { kind: hit ? hit.bounds ? 'focus-object' : 'focus-point' : 'focus-scene', point: view.pivot.toArray() });
+      requestRender();
+    }, input);
     const save = () => report('settings', { padding, autoRotate });
     disposeToolbar = bindPreviewToolbar(container, {
       autoRotate,
       light: lighting.group.visible,
-      onReset() { frameModel(true); },
+      onReset: resetView,
       onAutoRotate() { autoRotate = !autoRotate; view.setAutoRotate(autoRotate); requestRender(); save(); return autoRotate; },
       onRenderMode(mode) { applyRenderMode(modelRoot, mode); requestRender(); },
       onToggleSky() { const visible = environment.toggleSky(); requestRender(); return visible; },

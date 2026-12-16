@@ -14,7 +14,7 @@ export function halfDepth(halfSize, direction) {
 }
 
 export function computeFraming(box, {
-  fovDegrees = 45, aspect = 1, padding = DEFAULT_PADDING, direction = DEFAULT_DIRECTION,
+  fovDegrees = 45, aspect = 1, padding = DEFAULT_PADDING, direction = DEFAULT_DIRECTION, orthographic = false, roll = 0,
 } = {}) {
   const target = box.getCenter(new Vector3());
   const halfSize = box.getSize(new Vector3()).multiplyScalar(0.5);
@@ -23,6 +23,10 @@ export function computeFraming(box, {
   const basis = new Matrix4().lookAt(back, ORIGIN, UP);
   const right = new Vector3().setFromMatrixColumn(basis, 0);
   const up = new Vector3().setFromMatrixColumn(basis, 1);
+  if (roll) {
+    right.applyAxisAngle(back, roll);
+    up.applyAxisAngle(back, roll);
+  }
   const limit = 1 - normalizePadding(padding) / 100;
   const vertical = Math.tan(MathUtils.degToRad(fovDegrees) * 0.5) * limit;
   const horizontal = vertical * aspect;
@@ -33,7 +37,7 @@ export function computeFraming(box, {
     for (const signY of [-1, 1]) {
       for (const signZ of [-1, 1]) {
         corner.set(signX * halfSize.x, signY * halfSize.y, signZ * halfSize.z);
-        const depth = corner.dot(back);
+        const depth = orthographic ? 0 : corner.dot(back);
         distance = Math.max(distance, depth + Math.abs(corner.dot(right)) / horizontal,
           depth + Math.abs(corner.dot(up)) / vertical);
       }

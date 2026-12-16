@@ -41,6 +41,21 @@ summary::-webkit-details-marker { display: none; }
 .render-panel button[aria-pressed="true"] { background: #395975; }
 .render-panel button[aria-pressed="true"]:hover { background: #4c6c88; }
 #view-options:not([open]) .render-panel { display: none; }
+#help-panel {
+  position: absolute; top: 100%; left: 0; z-index: 1;
+  width: min(265px, calc(100vw - 2 * var(--edge))); max-height: max(0px, calc(100dvh - 82px));
+  padding: 8px; overflow: auto; overscroll-behavior: contain; color: #f5f5f5;
+}
+#help-toggle[aria-expanded="true"] { background: #395975; border-color: #2a3f52; }
+#help-panel h2 { margin: 0 0 5px; font: 600 12px/1.4 system-ui, sans-serif; overflow-wrap: anywhere; }
+#help-panel dl { margin: 0; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 9px; line-height: 1.45; }
+#help-panel :is(dt, dd) { margin: 0; overflow-wrap: anywhere; }
+#help-panel :is(dd, kbd) { color: var(--muted); }
+#help-panel kbd { font: inherit; }
+#help-panel .about-heading { margin-top: 7px; border-top: 1px solid #565656; padding-top: 6px; }
+.about-details { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; overflow-wrap: anywhere; }
+.about-details a { color: #b9deff; text-underline-offset: 2px; }
+.about-details a:focus-visible { outline: 2px solid var(--accent); }
 #orientation { position: absolute; z-index: 2; top: 0; right: 2px; width: var(--gizmo); pointer-events: none; }
 #orientation-surface { width: var(--gizmo); height: var(--gizmo); }
 #orientation #projection, #orientation #view-angles { position: absolute; top: calc(var(--gizmo) - 12px); height: 21px; pointer-events: auto; color: #f2f2f2; text-shadow: 0 1px 2px #202020; }
@@ -104,6 +119,12 @@ summary::-webkit-details-marker { display: none; }
   #scale-notice { font-size: 10px; }
   #animation-preview:not([hidden]) ~ #viewport-status { bottom: calc(var(--edge) + 52px); }
 }
-@media (max-width: 322px) { #toolbar { max-width: calc(100% - var(--gizmo) - 2 * var(--edge)); } }
-@media (max-width: 207px) { #toolbar { max-width: 110px; } }
+@media (max-width: 365px) {
+  #toolbar { max-width: max(115px, calc(100% - var(--gizmo) - 2 * var(--edge))); }
+  #toolbar .scene-tools { order: 1; }
+}
+@media (max-width: 207px) {
+  #toolbar { max-width: min(115px, calc(100vw - 2 * var(--edge))); }
+  #help-panel dl { grid-template-columns: minmax(0, 55px) minmax(0, 1fr); }
+}
 @media (max-width: 196px) { #orientation { top: calc(2 * var(--button) + 14px); } }

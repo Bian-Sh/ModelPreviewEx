@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <?ifndef ProductVersion ?>
-  <?define ProductVersion = "0.3.7.0" ?>
-  <?endif?>
   <Package
       Name="3D Model Preview"
       Manufacturer="ModelPreviewer"

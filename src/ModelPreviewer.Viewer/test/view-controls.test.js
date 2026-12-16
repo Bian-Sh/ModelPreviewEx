@@ -18,7 +18,7 @@ test('changing padding and viewport size preserves the Dolly ratio and pan', () 
   controls.target.add(shift);
   camera.position.add(shift);
   const target = controls.target.clone();
-  view.zoom(false);
+  view.zoomWheel(120);
   const ratio = controls.getDistance() / computeFraming(box).distance;
   expect(ratio).toBeGreaterThan(1);
 
@@ -31,7 +31,7 @@ test('changing padding and viewport size preserves the Dolly ratio and pan', () 
 test('reset restores default orientation, model center and fit using current padding', () => {
   const { box, camera, controls, view } = setup();
   view.reframe(0.22, 5);
-  view.zoom(false);
+  view.zoomWheel(120);
   controls.target.add(new Vector3(1, 1, 1));
   controls.rotateLeft(1.2);
   view.reset();
@@ -42,14 +42,105 @@ test('reset restores default orientation, model center and fit using current pad
   expect(camera.position.clone().sub(controls.target).normalize().distanceTo(DEFAULT_DIRECTION)).toBeLessThan(1e-10);
 });
 
-test('Dolly limits prevent entering the centered model and allow backing out again', () => {
+test('缩放可逼近中心 Pivot 但不穿过，而且能再次拉远', () => {
   const { controls, view } = setup();
-  for (let count = 0; count < 100; count++) view.zoom(true);
+  for (let count = 0; count < 120; count++) view.dollyPixels(-120);
   const nearest = controls.getDistance();
   expect(nearest).toBeCloseTo(controls.minDistance, 9);
-  for (let count = 0; count < 100; count++) view.zoom(false);
+  expect(nearest).toBeGreaterThan(0);
+  expect(nearest).toBeLessThan(1e-6);
+  for (let count = 0; count < 120; count++) view.dollyPixels(120);
   expect(controls.getDistance()).toBeCloseTo(controls.maxDistance, 9);
   expect(controls.getDistance()).toBeGreaterThan(nearest);
+});
+
+test.each([
+  [1, false], [1, true], [1e-5, false], [1e5, false],
+])('滚轮沿真实相机与局部 Pivot 连线缩放 (尺度 %s, 正交 %s)', (scale, orthographic) => {
+  const box = new Box3(new Vector3(-605, -5, -1005), new Vector3(605, 5, 1005));
+  box.min.multiplyScalar(scale);
+  box.max.multiplyScalar(scale);
+  const camera = new PerspectiveCamera(45, 1);
+  const controls = new OrbitControls(camera);
+  const view = createViewControls(camera, controls, box, 12);
+  view.selectOrientation('front', 0);
+  view.update(ORIENTATION_DURATION, 0);
+  if (orthographic) view.toggleProjection();
+  const pivot = new Vector3(-600, 0, -995).multiplyScalar(scale);
+  expect(view.setPivot(pivot)).toBe(true);
+  const before = view.renderCamera();
+  const ray = before.position.clone().sub(pivot).normalize();
+  const pixel = pivot.clone().project(before);
+  let distance = before.position.distanceTo(pivot);
+  for (let count = 0; count < 100; count++) {
+    view.zoomWheel(-120);
+    const lens = view.renderCamera();
+    expect(lens.position.distanceTo(pivot)).toBeLessThan(distance);
+    distance = lens.position.distanceTo(pivot);
+    expect(lens.position.clone().sub(pivot).normalize().dot(ray)).toBeCloseTo(1, 8);
+  }
+  const lens = view.renderCamera();
+  expect(distance / scale).toBeLessThan(0.1);
+  expect(lens.near).toBeGreaterThan(0);
+  const newPixel = pivot.clone().project(lens);
+  expect(newPixel.x).toBeCloseTo(pixel.x, 7);
+  expect(newPixel.y).toBeCloseTo(pixel.y, 7);
+  expect(newPixel.z).toBeGreaterThan(-1);
+  view.zoomWheel(120);
+  expect(view.renderCamera().position.distanceTo(pivot)).toBeGreaterThan(distance);
+  expect(view.pivot.toArray()).toEqual(pivot.toArray());
+});
+
+test('局部取景平滑开始并保持正交投影、观察方向与横滚', () => {
+  const { view, controls } = setup();
+  view.toggleProjection();
+  view.rotateAround(DEFAULT_DIRECTION, 0.3);
+  const { position, quaternion } = view.renderCamera();
+  const eye = position.clone();
+  const pose = quaternion.clone();
+  const local = new Box3(new Vector3(9, 2, -6), new Vector3(11, 3, -4));
+  const center = local.getCenter(new Vector3());
+  view.focus(new Vector3(11, 2, -5), local, 100);
+  expect(view.renderCamera().position.distanceTo(eye)).toBeLessThan(1e-9);
+  view.update(100 + ORIENTATION_DURATION / 2, 0);
+  const middle = view.renderCamera().position.clone();
+  expect(middle.distanceTo(eye)).toBeGreaterThan(0.1);
+  view.update(100 + ORIENTATION_DURATION, 0);
+  const lens = view.renderCamera();
+  expect(lens.position.distanceTo(middle)).toBeGreaterThan(0.1);
+  expect(lens.isOrthographicCamera).toBe(true);
+  expect(lens.quaternion.angleTo(pose)).toBeLessThan(1e-7);
+  expect(controls.target.distanceTo(center)).toBeLessThan(1e-10);
+  expect(view.pivot.distanceTo(center)).toBeLessThan(1e-10);
+  for (const x of [local.min.x, local.max.x]) for (const y of [local.min.y, local.max.y]) {
+    for (const z of [local.min.z, local.max.z]) {
+      const point = new Vector3(x, y, z).project(lens);
+      expect(Math.max(Math.abs(point.x), Math.abs(point.y))).toBeLessThanOrEqual(0.88 + 1e-9);
+    }
+  }
+});
+
+test('点聚焦后用滚轮打断过渡，仍向明确的命中点缩放', () => {
+  const { box, view } = setup();
+  const point = box.getCenter(new Vector3()).add(new Vector3(-3, 0, 1));
+  view.focus(point, null, 200);
+  view.update(275, 0);
+  const before = view.renderCamera().position.distanceTo(point);
+  view.zoomWheel(-120);
+  expect(view.renderCamera().position.distanceTo(point)).toBeLessThan(before);
+  expect(view.pivot.toArray()).toEqual(point.toArray());
+  expect(view.isTransitioning).toBe(false);
+});
+
+test('飞行后即使背向已选 Pivot，滚轮仍靠近同一个点', () => {
+  const { box, view } = setup();
+  const point = box.getCenter(new Vector3()).add(new Vector3(2, 0, 1));
+  expect(view.setPivot(point)).toBe(true);
+  view.lookPixels(520, 0);
+  const before = view.renderCamera().position.distanceTo(point);
+  view.zoomWheel(-120);
+  expect(view.renderCamera().position.distanceTo(point)).toBeLessThan(before);
+  expect(view.pivot.toArray()).toEqual(point.toArray());
 });
 
 test.each(VIEW_AXES.map(({ name, point }) => [name, point]))('uses the loaded scene axes for %s', (name, point) => {
@@ -65,7 +156,7 @@ test.each(VIEW_AXES.map(({ name, point }) => [name, point]))('uses the loaded sc
 test('direction transitions preserve zoom, pan, padding and restore the last free orientation', () => {
   const { box, camera, controls, view } = setup();
   view.reframe(0.65, 30);
-  view.zoom(false);
+  view.zoomWheel(120);
   const shift = new Vector3(0, -0.4, 0.5);
   camera.position.add(shift);
   controls.target.add(shift);

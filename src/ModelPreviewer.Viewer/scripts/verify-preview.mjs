@@ -70,6 +70,12 @@ async function makeFixtures() {
   await Promise.all(supplied.map((name) => copyFile(join(viewer, 'public/test-models', name), join(fixtures, name))));
   await writeFile(join(fixtures, texturePath), makePng());
   await writeFile(join(fixtures, 'plain.glb'), glb(base, positions));
+  if (mode === '--navigation-only') {
+    const campus = structuredClone(base);
+    campus.scenes[0].nodes = [0, 1];
+    campus.nodes = [[-140, 0, -120], [140, 0, 120]].map((translation) => ({ mesh: 0, translation, scale: [10, 10, 10] }));
+    await writeFile(join(fixtures, 'campus.glb'), glb(campus, positions));
+  }
   const textured = structuredClone(base);
   textured.buffers[0] = { byteLength: positions.length + texcoords.length, uri: 'panel.bin' };
   textured.bufferViews.push({ buffer: 0, byteOffset: positions.length, byteLength: texcoords.length, target: 34962 });
@@ -687,6 +693,156 @@ async function verifyScaleAxisDrag() {
   console.log('单轴缩放方块在屏幕上跟随拖动，松开后恢复原长度。');
 }
 
+function orangePixels(left = false) {
+  const source = document.querySelector('#canvas');
+  const analysis = document.createElement('canvas');
+  const width = analysis.width = source.clientWidth;
+  const height = analysis.height = source.clientHeight;
+  const ctx = analysis.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, width, height);
+  const { data } = ctx.getImageData(0, 0, width, height);
+  let x = 0, y = 0, count = 0;
+  for (let row = 0; row < height; row++) for (let col = 0; col < (left ? width / 2 : width); col++) {
+    const index = (row * width + col) * 4;
+    if (data[index] - data[index + 1] < 20 || data[index] - data[index + 2] < 35) continue;
+    x += col;
+    y += row;
+    count++;
+  }
+  return { x: x / count, y: y / count, count };
+}
+
+async function verifyNavigation() {
+  await page.goto(`${origin}/index.html?mode=interactive&hosted=1`);
+  async function select(name, request) {
+    await page.evaluate((data) => window.chrome.webview.dispatchEvent(new MessageEvent('message', { data })), {
+      type: 'preview-open', request, model: `/fixtures/${name}`,
+    });
+    await page.waitForFunction((id) => window.previewEvents.some((event) => event.type === 'preview-ready' && event.request === id), request);
+    await flatStage();
+  }
+  const pivot = (kind) => page.waitForFunction((choice) => window.previewEvents.findLast((event) => event.type === 'pivot' && event.kind === choice), kind).then((value) => value.jsonValue());
+  const bridge = (data) => page.evaluate((data) => window.chrome.webview.dispatchEvent(new MessageEvent('message', { data })), data);
+  await select('campus.glb', 1);
+  await page.locator('#view-angles').click();
+  await page.locator('[data-view="front"]').click();
+  await page.waitForTimeout(410);
+  const overview = await page.evaluate(orangePixels, true);
+  assert(overview.count > 100, '全场取景应显示左侧模型像素');
+  await page.screenshot({ path: join(output, 'navigation-overview.png') });
+  await page.mouse.click(overview.x, overview.y);
+  assert.equal((await pivot('surface')).point[2], -120);
+  await page.mouse.dblclick(overview.x, overview.y);
+  const centroid = (await pivot('centroid')).point;
+  assert(centroid.every((value) => Math.abs(value) < 1e-6));
+  await page.mouse.click(overview.x, overview.y);
+  await page.waitForFunction(() => window.previewEvents.filter((event) => event.kind === 'surface').length === 2);
+  for (let count = 0; count < 18; count++) await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(180);
+  const near = await page.evaluate(orangePixels, true);
+  assert(near.count > overview.count * 6, `滚轮应跨过全场包围盒靠近左侧模型 (${near.count}/${overview.count})`);
+  await page.mouse.move(near.x, near.y);
+  await page.keyboard.press('f');
+  assert.deepEqual((await pivot('focus-object')).point, [-140, 0, -120]);
+  await page.waitForTimeout(410);
+  const focused = await page.evaluate(orangePixels);
+  assert(focused.count > overview.count * 20 && Math.abs(focused.x - 270) < 35, 'F 应把局部模型放在视野中央');
+  await page.screenshot({ path: join(output, 'navigation-focused.png') });
+  await page.mouse.move(10, 455);
+  await page.keyboard.press('f');
+  assert.deepEqual((await pivot('focus-scene')).point, [0, 0, 0]);
+  await page.waitForTimeout(410);
+  assert((await page.evaluate(orangePixels, true)).count < focused.count / 10);
+
+  await select('plain.glb', 2);
+  const panel = await page.evaluate(orangePixels);
+  assert(panel.count > 100);
+  await page.locator('#canvas').focus();
+  await page.mouse.move(panel.x, panel.y);
+  await page.keyboard.press('f');
+  assert.equal((await pivot('focus-point')).point[2], 0);
+  await page.waitForTimeout(410);
+  await page.locator('#reset-view').click();
+  await page.waitForTimeout(150);
+  await page.mouse.move(275, 235);
+  await page.keyboard.down('AltLeft');
+  await page.mouse.down({ button: 'right' });
+  try {
+    const gesture = await page.waitForFunction(() => window.previewEvents.find((event) => event.type === 'preview-dolly-cursor-begin')).then((value) => value.jsonValue());
+    const { request, gesture: id } = gesture;
+    const previous = (await page.evaluate(pixels)).hash;
+    await page.mouse.move(340, 235);
+    await page.waitForTimeout(80);
+    assert.equal((await page.evaluate(pixels)).hash, previous, '横向拖动不能变焦');
+    const fallbackFrames = await page.evaluate(() => window.__frames);
+    await page.mouse.move(340, 260);
+    await page.waitForFunction((prior) => window.__frames > prior, fallbackFrames);
+    assert.notEqual((await page.evaluate(pixels)).hash, previous, '宿主未接管时应可纵向拖动');
+    await bridge({ type: 'preview-rotation-cursor-ready', request, gesture: id });
+    await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-rotation-cursor-move'));
+    const settled = (await page.evaluate(pixels)).hash;
+    await page.mouse.move(340, 420);
+    await page.waitForFunction(() => window.previewEvents.filter((event) => event.type === 'preview-rotation-cursor-move').length >= 2);
+    assert.equal((await page.evaluate(pixels)).hash, settled, '浏览器坐标的回绕跳量不能缩放');
+    const before = await page.evaluate(() => window.__frames);
+    await bridge({ type: 'preview-rotation-cursor-delta', request, gesture: id, dx: 0, dy: 30 });
+    await page.waitForFunction((frames) => window.__frames > frames, before);
+    assert.notEqual((await page.evaluate(pixels)).hash, settled);
+  } finally {
+    await page.keyboard.up('AltLeft');
+    await page.mouse.up({ button: 'right' });
+  }
+  assert(await page.evaluate(() => window.previewEvents.some((event) => event.type === 'preview-rotation-cursor-end')));
+  await verifyRelease(340, 420);
+
+  const toggle = page.locator('#help-toggle');
+  const help = page.locator('#help-panel');
+  const link = help.getByRole('link', { name: '项目主页' });
+  await toggle.hover();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await link.hover();
+  assert(await help.isVisible());
+  await page.mouse.move(450, 360);
+  assert(await help.isHidden());
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  assert(await help.isVisible());
+  assert.match(await help.innerText(), /单击模型[\s\S]*表面命中点设为 Pivot[\s\S]*双击模型[\s\S]*几何质心设为 Pivot/);
+  const version = await page.locator('#product-version').textContent();
+  assert.equal(version, process.env.EXPECTED_PRODUCT_VERSION ?? '开发版');
+  await page.screenshot({ path: join(output, 'navigation-help-540.png') });
+  await page.keyboard.press('Tab');
+  assert(await link.evaluate((element) => document.activeElement === element));
+  const project = 'https://github.com/Bian-Sh/ModelPreviewEx';
+  await page.context().route(project, (route) => route.fulfill({ body: 'ModelPreviewEx' }));
+  const url = page.url();
+  const [opened] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
+  await opened.waitForURL(project);
+  await opened.close();
+  assert.equal(page.url(), url);
+  await link.focus();
+  await page.keyboard.press('Escape');
+  assert(await help.isHidden());
+  await page.setViewportSize({ width: 172, height: 420 });
+  await toggle.click();
+  const layout = await help.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { right: rect.right, bottom: rect.bottom, clipped: element.scrollWidth > element.clientWidth };
+  });
+  assert(layout.right <= 172 && layout.bottom <= 420 && !layout.clipped);
+  await page.screenshot({ path: join(output, 'navigation-help-172.png') });
+  await page.setViewportSize({ width: 225, height: 195 });
+  const compact = await help.evaluate((element) => ({
+    bottom: element.getBoundingClientRect().bottom, scrolls: element.scrollHeight > element.clientHeight,
+  }));
+  assert(compact.bottom <= 195 && compact.scrolls, '较矮的窗格应在面板内滚动，而不是裁掉关于区');
+  await link.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(output, 'navigation-help-short.png') });
+  assert.deepEqual(exceptions, []);
+  await writeFile(join(output, 'navigation-results.json'), JSON.stringify({ overview, near, focused, version, layout, cursorBridge: 'passed', project }, null, 2));
+  console.log('分散模型和合并网格聚焦、表面/质心 Pivot、滚轮和右拖、帮助与关于：通过');
+}
+
 async function verifyViewer() {
   await verifyPreviewReadiness();
   await verifyHostedSwitch();
@@ -733,12 +889,12 @@ async function verifyViewer() {
   const beforeAltDolly = (await page.evaluate(pixels)).visible;
   await page.keyboard.down('Alt');
   await page.mouse.down({ button: 'right' });
-  await page.mouse.move(340, 235, { steps: 2 });
+  await page.mouse.move(260, 315, { steps: 2 });
   await page.waitForTimeout(120);
   assert((await page.evaluate(pixels)).visible < beforeAltDolly);
   await page.mouse.up({ button: 'right' });
   await page.keyboard.up('Alt');
-  await verifyRelease(340, 235);
+  await verifyRelease(260, 315);
   await page.locator('#view-angles').click();
   await page.locator('[data-view="right"]').click();
   await page.waitForTimeout(350);
@@ -878,7 +1034,9 @@ async function verifyViewer() {
 }
 
 try {
-  if (mode === '--cursor-only') {
+  if (mode === '--navigation-only') {
+    await verifyNavigation();
+  } else if (mode === '--cursor-only') {
     await verifyHostedRotation();
     await verifyScaleAxisDrag();
     assert.deepEqual(exceptions, []);

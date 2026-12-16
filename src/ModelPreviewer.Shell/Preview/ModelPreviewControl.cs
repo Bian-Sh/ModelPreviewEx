@@ -325,9 +325,9 @@ namespace ModelPreviewer.Shell.Preview
                         return;
                     }
                     if (messageRequest != request || modelPath == null) return;
-                    if (type == "preview-rotation-cursor-begin" && message.Gesture > 0)
+                    if ((type == "preview-rotation-cursor-begin" || type == "preview-dolly-cursor-begin") && message.Gesture > 0)
                     {
-                        var ready = IsHandleCreated && Visible && rotationCursor.Begin(message.Gesture);
+                        var ready = IsHandleCreated && Visible && rotationCursor.Begin(message.Gesture, type == "preview-dolly-cursor-begin");
                         ReportRotation(ready ? "preview-rotation-cursor-ready" : "preview-rotation-cursor-unavailable", request, message.Gesture);
                         return;
                     }

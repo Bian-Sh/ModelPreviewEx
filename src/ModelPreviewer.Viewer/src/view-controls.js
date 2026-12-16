@@ -8,6 +8,10 @@ const SCREEN_BACK = new Vector3(0, 0, 1);
 const RIGHT = new Vector3(1, 0, 0);
 const UP = new Vector3(0, 1, 0);
 
+function minOrbitDistance(target) {
+  return Math.max(1e-18, Math.max(Math.abs(target.x), Math.abs(target.y), Math.abs(target.z)) * Number.EPSILON * 256);
+}
+
 export function createViewControls(camera, controls, box, initialPadding) {
   const center = box.getCenter(new Vector3());
   const halfSize = box.getSize(new Vector3()).multiplyScalar(0.5);
@@ -41,33 +45,30 @@ export function createViewControls(camera, controls, box, initialPadding) {
   controls.dampingFactor = 0.085;
   controls.panSpeed = 0.85;
 
-  function fit(direction, aspect = camera.aspect, value = padding) {
-    return computeFraming(box, { fovDegrees: camera.fov, aspect, padding: value, direction });
+  function fit(direction, aspect = camera.aspect, value = padding, bounds = box) {
+    return computeFraming(bounds, { fovDegrees: camera.fov, aspect, padding: value, direction, orthographic: isOrthographic, roll });
   }
 
-  function updateDepth(preserveDistance = true) {
+  function updateDepth() {
     const direction = offset.subVectors(camera.position, controls.target);
     const distance = direction.length();
     direction.divideScalar(distance || 1);
     const depth = cameraOffset.subVectors(camera.position, center).dot(direction);
     const extent = halfDepth(halfSize, direction);
-    const nominalNear = Math.min(PREVIEW_NEAR, radius * 0.02);
-    const near = Math.min(nominalNear, Math.max(nominalNear * 0.01, depth - extent - radius * 0.01));
+    const near = Math.min(PREVIEW_NEAR, radius * 0.02, distance * 0.05);
     const far = Math.max(near + radius, depth + extent + radius * 0.02);
     if (camera.near !== near || camera.far !== far) {
       camera.near = near;
       camera.far = far;
       camera.updateProjectionMatrix();
     }
-    const panDepth = cameraOffset.subVectors(controls.target, center).dot(direction);
-    const minDistance = Math.max(radius * 0.005, extent - panDepth + radius * 0.005);
-    controls.minDistance = preserveDistance ? Math.min(minDistance, distance) : minDistance;
+    controls.minDistance = minOrbitDistance(controls.target);
   }
 
   function place(direction, distance, frameDistance) {
-    controls.maxDistance = frameDistance * 40;
-    camera.position.copy(controls.target).addScaledVector(direction, distance);
-    updateDepth(false);
+    controls.minDistance = minOrbitDistance(controls.target);
+    controls.maxDistance = Math.max(frameDistance * 40, distance, controls.minDistance);
+    camera.position.copy(controls.target).addScaledVector(direction, Math.max(distance, controls.minDistance));
     controls.update(0);
     updateDepth();
   }
@@ -96,7 +97,8 @@ export function createViewControls(camera, controls, box, initialPadding) {
     controls.autoRotate = autoRotate && !manual && orientation === 'free' && !transition;
   }
 
-  function frame(direction = currentDirection()) {
+  function reset() {
+    const direction = DEFAULT_DIRECTION;
     transition = null;
     orientation = 'free';
     freeDirection.copy(direction);
@@ -106,12 +108,27 @@ export function createViewControls(camera, controls, box, initialPadding) {
     screenOffset.set(0, 0);
     roll = freeRoll = 0;
     controls.target.copy(center);
+    controls.cursor.copy(center);
     const framing = fit(direction);
     place(direction, framing.distance, framing.distance);
     syncAutoRotate();
   }
 
-  function reset() { frame(DEFAULT_DIRECTION); }
+  function focus(point, bounds = box, start = performance.now()) {
+    interrupt();
+    flushDamping();
+    keepPivotOnPan();
+    const direction = currentDirection();
+    const target = bounds ? bounds.getCenter(new Vector3()) : point.clone();
+    const depth = shift.subVectors(renderCamera().position, target).dot(direction);
+    transition = { start, focus: {
+      direction, bounds, fromTarget: controls.target.clone(), fromOffset: screenOffset.clone(),
+      fromDistance: controls.getDistance(), pointDistance: Math.min(depth / 3, radius * 0.2),
+    } };
+    pivot.copy(target);
+    looking = true;
+    syncAutoRotate();
+  }
 
   function reframe(aspect, nextPadding = padding) {
     const direction = currentDirection();
@@ -119,6 +136,7 @@ export function createViewControls(camera, controls, box, initialPadding) {
     padding = normalizePadding(nextPadding);
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
+    if (transition?.focus) return;
     const frame = fit(direction);
     place(direction, frame.distance * ratio, frame.distance);
   }
@@ -145,8 +163,8 @@ export function createViewControls(camera, controls, box, initialPadding) {
 
   function interrupt() {
     if (!transition) return;
+    if (!transition.focus) orientation = 'free';
     transition = null;
-    orientation = 'free';
     syncAutoRotate();
   }
 
@@ -237,11 +255,21 @@ export function createViewControls(camera, controls, box, initialPadding) {
     if (transition) {
       const progress = Math.min(1, Math.max(0, (timestamp - transition.start) / ORIENTATION_DURATION));
       const eased = progress * progress * (3 - 2 * progress);
-      const direction = progress >= 1 ? transition.to : transition.from.clone()
-        .applyQuaternion(turn.slerpQuaternions(identity, transition.rotation, eased));
-      const frame = fit(direction);
-      roll = transition.roll + transition.rollDelta * eased;
-      place(direction, frame.distance * transition.ratio, frame.distance);
+      if (transition.focus) {
+        const { direction, bounds, fromTarget, fromOffset, fromDistance, pointDistance } = transition.focus;
+        const distance = Math.max(minOrbitDistance(pivot), bounds ? fit(direction, camera.aspect, padding, bounds).distance : pointDistance);
+        controls.target.lerpVectors(fromTarget, pivot, eased);
+        controls.cursor.copy(controls.target);
+        screenOffset.copy(fromOffset).multiplyScalar(1 - eased);
+        place(direction, fromDistance * (distance / fromDistance) ** eased, fit(direction).distance);
+        if (progress >= 1) looking = false;
+      } else {
+        const direction = progress >= 1 ? transition.to : transition.from.clone()
+          .applyQuaternion(turn.slerpQuaternions(identity, transition.rotation, eased));
+        roll = transition.roll + transition.rollDelta * eased;
+        const frame = fit(direction);
+        place(direction, frame.distance * transition.ratio, frame.distance);
+      }
       if (progress >= 1) {
         transition = null;
         syncAutoRotate();
@@ -258,11 +286,32 @@ export function createViewControls(camera, controls, box, initialPadding) {
     }
   }
 
+  function dolly(logStep) {
+    if (!logStep || !Number.isFinite(logStep)) return;
+    interrupt();
+    if (looking && !setPivot(pivot)) {
+      const direction = renderCamera().position.clone().sub(pivot);
+      const distance = direction.length();
+      if (!distance) return;
+      direction.divideScalar(distance);
+      orientation = 'free';
+      looking = false;
+      screenOffset.set(0, 0);
+      controls.target.copy(pivot);
+      controls.cursor.copy(pivot);
+      place(direction, distance, fit(direction).distance);
+      syncAutoRotate();
+    }
+    const scale = Math.exp(-Math.min(Math.abs(logStep), 4));
+    if (logStep < 0) controls.dollyIn(scale);
+    else controls.dollyOut(scale);
+    updateDepth();
+  }
+
   reset();
   controls.addEventListener('start', interrupt);
   return {
-    reset() { reset(); controls.cursor.copy(center); },
-    frame() { frame(); controls.cursor.copy(center); },
+    reset, focus,
     reframe, update, updateBounds, selectOrientation, renderCamera, setPivot, translateCamera,
     get isOrthographic() { return isOrthographic; },
     get pivot() { return pivot; },
@@ -284,11 +333,10 @@ export function createViewControls(camera, controls, box, initialPadding) {
       keepPivotOnPan();
       updateDepth();
     },
-    dollyPixels(amount) {
-      const scale = Math.exp(-Math.min(Math.abs(amount), 160) * 0.012);
-      if (amount < 0) controls.dollyIn(scale);
-      else controls.dollyOut(scale);
-      updateDepth();
+    dollyPixels(amount) { dolly(amount * 0.01); },
+    zoomWheel(delta, mode) {
+      const pixels = delta * (mode === 1 ? 16 : mode === 2 ? 100 : 1);
+      dolly(Math.max(-160, Math.min(160, pixels)) * 0.00105);
     },
     lookPixels,
     fly(horizontal, vertical, forward, seconds, fast) {
@@ -322,14 +370,6 @@ export function createViewControls(camera, controls, box, initialPadding) {
         orientation = 'free';
       }
       syncAutoRotate();
-    },
-    zoom(inward) {
-      if (inward) controls.dollyIn(0.82);
-      else controls.dollyOut(0.82);
-      updateDepth();
-      if (transition) {
-        transition.ratio = controls.getDistance() / fit(currentDirection()).distance;
-      }
     },
   };
 

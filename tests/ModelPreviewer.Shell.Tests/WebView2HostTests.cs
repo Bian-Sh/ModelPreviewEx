@@ -66,5 +66,17 @@ namespace ModelPreviewer.Shell.Tests
             if (allowed) Assert.Equal(Path.Combine(Path.GetTempPath(), "parts", "test#1.png"), path);
             else Assert.Null(path);
         }
+
+        [Theory]
+        [InlineData("https://github.com/Bian-Sh/ModelPreviewEx", true, true, true)]
+        [InlineData("https://github.com/Bian-Sh/ModelPreviewEx", false, true, false)]
+        [InlineData("https://github.com/Bian-Sh/ModelPreviewEx", true, false, false)]
+        [InlineData("https://github.com/Bian-Sh/ModelPreviewEx/releases", true, true, false)]
+        [InlineData("https://github.com.example/Bian-Sh/ModelPreviewEx", true, true, false)]
+        [InlineData("file:///C:/example.exe", true, true, false)]
+        public void OnlyAnIntentionalProjectLinkFromTheViewerMayOpen(string url, bool userInitiated, bool viewerPage, bool allowed)
+        {
+            Assert.Equal(allowed, WebView2Host.CanOpenProjectLink(url, userInitiated, viewerPage));
+        }
     }
 }

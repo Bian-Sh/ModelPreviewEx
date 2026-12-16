@@ -12,30 +12,30 @@ export function createContinuousDrag(canvas, host, request) {
     } catch { return false; }
   }
 
-  function clearRotation(drag) {
-    const rotation = drag.rotation;
-    if (rotation?.frame) window.cancelAnimationFrame(rotation.frame);
-    drag.rotation = null;
-    return rotation;
+  function clearWrap(drag) {
+    const wrap = drag.wrap;
+    if (wrap?.frame) window.cancelAnimationFrame(wrap.frame);
+    drag.wrap = null;
+    return wrap;
   }
 
   function sample(drag, dx = 0, dy = 0) {
-    const rotation = drag.rotation;
-    if (rotation.frame) return;
-    rotation.frame = window.requestAnimationFrame(() => {
-      rotation.frame = 0;
-      if (!send('preview-rotation-cursor-move', rotation.gesture, { dx, dy })) clearRotation(drag);
+    const wrap = drag.wrap;
+    if (wrap.frame) return;
+    wrap.frame = window.requestAnimationFrame(() => {
+      wrap.frame = 0;
+      if (!send('preview-rotation-cursor-move', wrap.gesture, { dx, dy })) clearWrap(drag);
     });
   }
 
   function receive({ data }) {
-    const rotation = active?.rotation;
-    if (!rotation || data?.request !== request || data.gesture !== rotation.gesture) return;
-    if (data.type === 'preview-rotation-cursor-ready' && !rotation.native) {
-      rotation.native = true;
-      sample(active, Math.sign(rotation.dx), Math.sign(rotation.dy));
-    } else if (data.type === 'preview-rotation-cursor-unavailable') clearRotation(active);
-    else if (rotation.native && data.type === 'preview-rotation-cursor-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
+    const wrap = active?.wrap;
+    if (!wrap || data?.request !== request || data.gesture !== wrap.gesture) return;
+    if (data.type === 'preview-rotation-cursor-ready' && !wrap.native) {
+      wrap.native = true;
+      sample(active, Math.sign(wrap.dx), Math.sign(wrap.dy));
+    } else if (data.type === 'preview-rotation-cursor-unavailable') clearWrap(active);
+    else if (wrap.native && data.type === 'preview-rotation-cursor-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
       const ratio = window.devicePixelRatio || 1;
       active.move(data.dx / ratio, data.dy / ratio);
     }
@@ -47,8 +47,8 @@ export function createContinuousDrag(canvas, host, request) {
     const previous = active;
     if (!previous) return;
     active = null;
-    const rotation = clearRotation(previous);
-    if (rotation) send('preview-rotation-cursor-end', rotation.gesture);
+    const wrap = clearWrap(previous);
+    if (wrap) send('preview-rotation-cursor-end', wrap.gesture);
     if (canvas.hasPointerCapture(previous.pointer)) canvas.releasePointerCapture(previous.pointer);
     previous.end();
   }
@@ -62,9 +62,9 @@ export function createContinuousDrag(canvas, host, request) {
     drag.clientX = event.clientX;
     drag.clientY = event.clientY;
     // 浏览器持有指针和按键状态；原生端只在每帧的捕获事件到来时采样。
-    if (drag.rotation?.native) sample(drag);
+    if (drag.wrap?.native) sample(drag);
     else if (dx || dy) {
-      if (drag.rotation) Object.assign(drag.rotation, { dx, dy });
+      if (drag.wrap) Object.assign(drag.wrap, { dx, dy });
       drag.move(dx, dy);
     }
     event.stopImmediatePropagation();
@@ -89,7 +89,7 @@ export function createContinuousDrag(canvas, host, request) {
       finish();
       active = {
         pointer: event.pointerId, button: start.button, buttonMask: [1, 4, 2][start.button],
-        clientX: event.clientX, clientY: event.clientY, move: onMove, end, rotation: null,
+        clientX: event.clientX, clientY: event.clientY, move: onMove, end, wrap: null,
       };
       canvas.setPointerCapture(event.pointerId);
       const dx = event.clientX - start.clientX;
@@ -97,7 +97,8 @@ export function createContinuousDrag(canvas, host, request) {
       if (wrap && event.pointerType === 'mouse') {
         const gesture = ++nextGesture;
         // 旧宿主不会响应探测；收到确认前继续使用普通指针位移。
-        if (send('preview-rotation-cursor-begin', gesture)) active.rotation = { gesture, dx, dy, native: false, frame: 0 };
+        const type = wrap === 'vertical' ? 'preview-dolly-cursor-begin' : 'preview-rotation-cursor-begin';
+        if (send(type, gesture)) active.wrap = { gesture, dx, dy, native: false, frame: 0 };
       }
       if (dx || dy) onMove(dx, dy);
     },

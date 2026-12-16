@@ -1,6 +1,6 @@
-import { Matrix4, Raycaster, Sphere, Vector2, Vector3 } from 'three';
+import { Box3, Matrix4, Raycaster, Sphere, Vector2, Vector3 } from 'three';
 
-export function pickMeshPoint(root, camera, point) {
+function pickMeshIntersection(root, camera, point) {
   root.updateWorldMatrix(true, true);
   const meshes = [];
   root.traverseVisible((mesh) => {
@@ -17,8 +17,33 @@ export function pickMeshPoint(root, camera, point) {
   const projection = new Vector3();
   return ray.intersectObjects(meshes, false).find((hit) => {
     const { z } = projection.copy(hit.point).project(camera);
-    return z >= -1 && z <= 1 && hit.object.material !== undefined;
-  })?.point ?? null;
+    const material = hit.object.material;
+    const surface = Array.isArray(material) ? material[hit.face?.materialIndex ?? 0] : material;
+    return z >= -1 && z <= 1 && surface?.visible;
+  });
+}
+
+export function pickMeshPoint(root, camera, point) {
+  return pickMeshIntersection(root, camera, point)?.point ?? null;
+}
+
+export function pickMeshFocus(root, camera, point, sceneBounds) {
+  const hit = pickMeshIntersection(root, camera, point);
+  if (!hit) return null;
+  const mesh = hit.object;
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const bounds = new Box3().copy(mesh.isSkinnedMesh ? mesh.boundingBox : mesh.geometry.boundingBox);
+  const transform = mesh.matrixWorld.clone();
+  if (hit.instanceId !== undefined) {
+    const instance = new Matrix4();
+    mesh.getMatrixAt(hit.instanceId, instance);
+    transform.multiply(instance);
+  }
+  bounds.applyMatrix4(transform);
+  const size = new Vector3();
+  const local = bounds.getSize(size).length();
+  // 获得接近全场的边界时，无法确定网格里的局部物体。
+  return { point: hit.point, bounds: local > 0 && local < sceneBounds.getSize(size).length() * 0.9 ? bounds : null };
 }
 
 export function meshCentroid(root, box) {

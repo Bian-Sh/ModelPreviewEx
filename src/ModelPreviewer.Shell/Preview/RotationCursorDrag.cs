@@ -12,6 +12,7 @@ namespace ModelPreviewer.Shell.Preview
         private readonly Func<Point?> readCursor;
         private readonly Func<Point, bool> setCursor;
         private int gesture;
+        private bool verticalOnly;
         private Point? previous;
         private IReadOnlyList<Rectangle> monitors;
 
@@ -44,13 +45,14 @@ namespace ModelPreviewer.Shell.Preview
             this.setCursor = setCursor;
         }
 
-        internal bool Begin(int id)
+        internal bool Begin(int id, bool verticalOnly = false)
         {
             Stop();
             var displays = readMonitors();
             if (displays.Count == 0 || !readCursor().HasValue) return false;
             monitors = displays;
             gesture = id;
+            this.verticalOnly = verticalOnly;
             return true;
         }
 
@@ -73,13 +75,15 @@ namespace ModelPreviewer.Shell.Preview
             }
             var current = cursor.Value;
             var motion = previous.HasValue ? new Point(current.X - previous.Value.X, current.Y - previous.Value.Y) : Point.Empty;
-            // 第一帧可能已贴边；基准重建时只用方向回绕，不重复旋转网页已处理的位移。
-            var target = WrapTarget(monitors, current, previous.HasValue ? motion : initialDirection);
+            // 第一帧可能已贴边；只用移动方向回绕，不重复网页已处理的位移。
+            var direction = previous.HasValue ? motion : initialDirection;
+            if (verticalOnly) direction.X = 0;
+            var target = WrapTarget(monitors, current, direction);
             previous = current;
             if (target.HasValue)
             {
                 if (!setCursor(target.Value)) { Stop(); return null; }
-                // 下一帧从实际落点计量，避免把光标跳转计入旋转。
+                // 下一帧从实际落点计量，跳转不参与相机位移。
                 previous = readCursor() ?? target.Value;
             }
             return motion;
@@ -88,7 +92,7 @@ namespace ModelPreviewer.Shell.Preview
         private static Point? ReadCursor()
         {
             if (GetPhysicalCursorPos(out var cursor)) return cursor;
-            PreviewLog.Info($"无法读取旋转环的物理光标坐标：Win32={Marshal.GetLastWin32Error()}。");
+            PreviewLog.Info($"无法读取物理光标坐标：Win32={Marshal.GetLastWin32Error()}。");
             return null;
         }
 
@@ -96,10 +100,10 @@ namespace ModelPreviewer.Shell.Preview
         {
             if (SetPhysicalCursorPos(target.X, target.Y))
             {
-                PreviewLog.Info($"旋转环光标回绕至物理坐标 ({target.X}, {target.Y})。");
+                PreviewLog.Info($"拖动物理光标回绕至 ({target.X}, {target.Y})。");
                 return true;
             }
-            PreviewLog.Info($"无法回绕旋转环的系统光标：Win32={Marshal.GetLastWin32Error()}。");
+            PreviewLog.Info($"无法回绕系统光标：Win32={Marshal.GetLastWin32Error()}。");
             return false;
         }
 

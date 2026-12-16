@@ -807,7 +807,9 @@ async function verifyNavigation() {
   await toggle.focus();
   await page.keyboard.press('Enter');
   assert(await help.isVisible());
-  assert.match(await help.innerText(), /单击模型[\s\S]*表面命中点设为 Pivot[\s\S]*双击模型[\s\S]*几何质心设为 Pivot/);
+  const guide = await help.innerText();
+  assert.match(guide, /单击模型[\s\S]*表面命中点设为 Pivot[\s\S]*双击模型[\s\S]*几何质心设为 Pivot/);
+  assert.match(guide, /按住右键[\s\S]*透视[\s\S]*W\/S 前后[\s\S]*A\/D 左右[\s\S]*Q 下降[\s\S]*E 上升/);
   const version = await page.locator('#product-version').textContent();
   assert.equal(version, process.env.EXPECTED_PRODUCT_VERSION ?? '开发版');
   await page.screenshot({ path: join(output, 'navigation-help-540.png') });

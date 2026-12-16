@@ -829,9 +829,10 @@ async function verifyNavigation() {
   await toggle.click();
   const layout = await help.evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    return { right: rect.right, bottom: rect.bottom, clipped: element.scrollWidth > element.clientWidth };
+    const about = element.querySelector('.about-details').getBoundingClientRect();
+    return { right: rect.right, bottom: rect.bottom, aboutBottom: about.bottom, clipped: element.scrollWidth > element.clientWidth };
   });
-  assert(layout.right <= 172 && layout.bottom <= 420 && !layout.clipped);
+  assert(layout.right <= 172 && layout.bottom <= 420 && layout.aboutBottom <= layout.bottom && !layout.clipped);
   await page.screenshot({ path: join(output, 'navigation-help-172.png') });
   await page.setViewportSize({ width: 225, height: 195 });
   const compact = await help.evaluate((element) => ({

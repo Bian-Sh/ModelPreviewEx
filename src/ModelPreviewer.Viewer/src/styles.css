@@ -125,6 +125,6 @@ summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 207px) {
   #toolbar { max-width: min(115px, calc(100vw - 2 * var(--edge))); }
-  #help-panel dl { grid-template-columns: minmax(0, 55px) minmax(0, 1fr); }
+  #help-panel dl { grid-template-columns: minmax(0, 55px) minmax(0, 1fr); gap: 3px 7px; line-height: 1.35; }
 }
 @media (max-width: 196px) { #orientation { top: calc(2 * var(--button) + 14px); } }

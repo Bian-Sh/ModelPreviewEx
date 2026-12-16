@@ -1,7 +1,7 @@
 # Builds the ModelPreviewer MSI end to end.
 # Run from the repo root:  powershell -ExecutionPolicy Bypass -File installer/build.ps1
 
-param([string]$ProductVersion = '0.3.7.0')
+param([string]$ProductVersion = '0.3.7')
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."

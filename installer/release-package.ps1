@@ -12,7 +12,6 @@ if (!$parts.Success -or [int]$parts.Groups[1].Value -gt 255 -or [int]$parts.Grou
 }
 
 $version = $Tag.Substring(1)
-$productVersion = "$version.0"
 $assetName = "ModelPreviewEx-Setup-$version-win-x64.msi"
 $asset = Join-Path $Directory $assetName
 $checksum = Join-Path $Directory 'SHA256SUMS.txt'
@@ -21,7 +20,7 @@ if (!$VerifyOnly) {
     if ((Test-Path -LiteralPath $asset) -or (Test-Path -LiteralPath $checksum)) {
         throw '输出目录已有安装包或校验清单，请使用新的目录。'
     }
-    & (Join-Path $PSScriptRoot 'build.ps1') -ProductVersion $productVersion | Out-Host
+    & (Join-Path $PSScriptRoot 'build.ps1') -ProductVersion $version | Out-Host
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'bin/ModelPreviewer.msi') -Destination $asset
 }
@@ -32,7 +31,10 @@ $database = $installer.OpenDatabase($file.FullName, 0)
 $query = $database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductVersion''')
 $null = $query.Execute()
 $record = $query.Fetch()
-if (!$record -or $record.StringData(1) -cne $productVersion) { throw "MSI 的 ProductVersion 与 $Tag 不一致。" }
+$productVersion = if ($record) { $record.StringData(1) }
+# 新包严格用三段，单独验包时仍兼容历史发布包的第四段 0。
+$legacyVersion = $VerifyOnly -and $productVersion -ceq "$version.0"
+if ($productVersion -cne $version -and !$legacyVersion) { throw "MSI 的 ProductVersion 与 $Tag 不一致。" }
 $summary = $database.SummaryInformation(0)
 if (($summary.Property(7) -split ';')[0] -cne 'x64') { throw '安装包不是 x64。' }
 

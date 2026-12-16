@@ -12,7 +12,7 @@ description: 当需要为 ModelPreviewEx 选版本、准备中文发布说明、
 1. 核对仓库根目录、分支、工作区、暂存区和 `origin`。此项目发布到 `Bian-Sh/ModelPreviewEx`，不推上游 `AvalaGames/3d-model-preview`。记录目标分支和完整 `$ReleaseSha`，确认该提交已在预期远端分支并包含工作流；未提交代码不进 Tag。打 Tag 前再次核对 SHA。
 2. 分别查最新正式 Release、目标 SHA 可达的稳定 Tag、本地和远端重名 Tag，以及同 Tag 的 Release 或草稿。根据实际差异选 `vX.Y.Z`：补丁修复递增补丁，兼容功能递增次版本，不兼容变更递增主版本。MSI 不接受前导零或后缀，三段最大分别为 `255`、`255`、`65535`。原地升级的新 MSI 前三段必须更高；只改第四段不构成升级。保留 WiX `UpgradeCode` 与 COM CLSID，不移动或复用已用 Tag。
 3. 用 `git log` 和实际差异确定比较范围。写中文 Markdown，合并重复记录，先写重要变更和升级注意，再写新增、修复与下载说明。保存到带版本和时间的 `outputs/<本次目录>/`。用已校对的文案做附注 Tag；无附注 Tag 时工作流回退到提交消息。
-4. 对核定 SHA 跑受影响的测试。需要本地候选包时，用 `pwsh -File installer/release-package.ps1 -Tag $Tag -Directory $OutputDirectory`。脚本把 Tag 转成 MSI `ProductVersion`（`X.Y.Z.0`），读回版本、位数并生成校验和，不改默认版本和程序集。不要用本地包通过来代替 GitHub Release 或实际升级验收。
+4. 对核定 SHA 跑受影响的测试。需要本地候选包时，用 `pwsh -File installer/release-package.ps1 -Tag $Tag -Directory $OutputDirectory`。脚本去掉 Tag 的 `v`，用三段 `X.Y.Z` 作为 MSI `ProductVersion` 和「关于」版本，读回版本、位数并生成校验和，不改默认版本和程序集。`-VerifyOnly` 仍可校验历史的 `X.Y.Z.0` 包。不要用本地包通过来代替 GitHub Release 或实际升级验收。
 
 ## 触发和核对
 

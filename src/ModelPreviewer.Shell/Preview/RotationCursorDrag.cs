@@ -2,22 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
 
 namespace ModelPreviewer.Shell.Preview
 {
-    internal sealed class RotationCursorDrag : IDisposable
+    internal sealed class RotationCursorDrag
     {
-        private const int LeftButton = 1;
-        private const int RightButton = 2;
         private static readonly IntPtr PerMonitorAware = new IntPtr(-3);
-        private readonly Timer timer = new Timer { Interval = 15 };
-        private IntPtr window;
-        private int primaryButton;
+        private readonly Func<IReadOnlyList<Rectangle>> readMonitors;
+        private readonly Func<Point?> readCursor;
+        private readonly Func<Point, bool> setCursor;
         private int gesture;
-        private Point previous;
-        private List<Rectangle> monitors;
-        private Action<Point?> report;
+        private Point? previous;
+        private IReadOnlyList<Rectangle> monitors;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MonitorRect
@@ -33,67 +29,78 @@ namespace ModelPreviewer.Shell.Preview
         [DllImport("user32.dll")]
         private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool GetPhysicalCursorPos(out Point point);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetPhysicalCursorPos(int x, int y);
 
-        [DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int key);
+        internal RotationCursorDrag() : this(ReadMonitors, ReadCursor, SetCursor) { }
 
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
+        internal RotationCursorDrag(Func<IReadOnlyList<Rectangle>> readMonitors, Func<Point?> readCursor, Func<Point, bool> setCursor)
+        {
+            this.readMonitors = readMonitors;
+            this.readCursor = readCursor;
+            this.setCursor = setCursor;
+        }
 
-        internal RotationCursorDrag() => timer.Tick += Sample;
-
-        internal void Start(int id, IntPtr foregroundWindow, Point initialMotion, Action<Point?> onMotion)
+        internal bool Begin(int id)
         {
             Stop();
-            window = foregroundWindow;
-            primaryButton = SystemInformation.MouseButtonsSwapped ? RightButton : LeftButton;
-            if (!IsHeld() || !GetPhysicalCursorPos(out var current)) { onMotion(null); return; }
-
+            var displays = readMonitors();
+            if (displays.Count == 0 || !readCursor().HasValue) return false;
+            monitors = displays;
             gesture = id;
-            report = onMotion;
-            monitors = ReadMonitors();
-            // 首个拖动事件抵达宿主时可能已贴边，使用网页报告的方向决定是否回绕。
-            previous = Wrap(current, initialMotion);
-            timer.Start();
+            return true;
         }
 
         internal void Stop(int id = 0)
         {
             if (id != 0 && id != gesture) return;
-            timer.Stop();
             gesture = 0;
-            report = null;
+            previous = null;
             monitors = null;
         }
 
-        private bool IsHeld() => window != IntPtr.Zero && GetForegroundWindow() == window && GetAsyncKeyState(primaryButton) < 0;
-
-        private void Sample(object sender, EventArgs args)
+        internal Point? Move(int id, Point initialDirection)
         {
-            if (!IsHeld() || !GetPhysicalCursorPos(out var current))
+            if (gesture == 0 || gesture != id) return null;
+            var cursor = readCursor();
+            if (!cursor.HasValue)
             {
-                var notify = report;
                 Stop();
-                notify?.Invoke(null);
-                return;
+                return null;
             }
-            var motion = new Point(current.X - previous.X, current.Y - previous.Y);
-            if (motion.IsEmpty) return;
-            previous = Wrap(current, motion);
-            report?.Invoke(motion);
+            var current = cursor.Value;
+            var motion = previous.HasValue ? new Point(current.X - previous.Value.X, current.Y - previous.Value.Y) : Point.Empty;
+            // 第一帧可能已贴边；基准重建时只用方向回绕，不重复旋转网页已处理的位移。
+            var target = WrapTarget(monitors, current, previous.HasValue ? motion : initialDirection);
+            previous = current;
+            if (target.HasValue)
+            {
+                if (!setCursor(target.Value)) { Stop(); return null; }
+                // 下一帧从实际落点计量，避免把光标跳转计入旋转。
+                previous = readCursor() ?? target.Value;
+            }
+            return motion;
         }
 
-        private Point Wrap(Point cursor, Point motion)
+        private static Point? ReadCursor()
         {
-            var target = WrapTarget(monitors, cursor, motion);
-            if (!target.HasValue || !IsHeld() || !SetPhysicalCursorPos(target.Value.X, target.Value.Y)) return cursor;
-            // 下一次从实际落点计量，排除系统移动光标产生的跳变。
-            return GetPhysicalCursorPos(out var landed) ? landed : target.Value;
+            if (GetPhysicalCursorPos(out var cursor)) return cursor;
+            PreviewLog.Info($"无法读取旋转环的物理光标坐标：Win32={Marshal.GetLastWin32Error()}。");
+            return null;
+        }
+
+        private static bool SetCursor(Point target)
+        {
+            if (SetPhysicalCursorPos(target.X, target.Y))
+            {
+                PreviewLog.Info($"旋转环光标回绕至物理坐标 ({target.X}, {target.Y})。");
+                return true;
+            }
+            PreviewLog.Info($"无法回绕旋转环的系统光标：Win32={Marshal.GetLastWin32Error()}。");
+            return false;
         }
 
         private static List<Rectangle> ReadMonitors()
@@ -153,7 +160,5 @@ namespace ModelPreviewer.Shell.Preview
                 ? Along(true, motion.X) ?? Along(false, motion.Y)
                 : Along(false, motion.Y) ?? Along(true, motion.X);
         }
-
-        public void Dispose() { Stop(); timer.Dispose(); }
     }
 }

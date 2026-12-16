@@ -12,14 +12,30 @@ export function createContinuousDrag(canvas, host, request) {
     } catch { return false; }
   }
 
+  function clearRotation(drag) {
+    const rotation = drag.rotation;
+    if (rotation?.frame) window.cancelAnimationFrame(rotation.frame);
+    drag.rotation = null;
+    return rotation;
+  }
+
+  function sample(drag, dx = 0, dy = 0) {
+    const rotation = drag.rotation;
+    if (rotation.frame) return;
+    rotation.frame = window.requestAnimationFrame(() => {
+      rotation.frame = 0;
+      if (!send('preview-rotation-cursor-move', rotation.gesture, { dx, dy })) clearRotation(drag);
+    });
+  }
+
   function receive({ data }) {
     const rotation = active?.rotation;
     if (!rotation || data?.request !== request || data.gesture !== rotation.gesture) return;
-    if (data.type === 'preview-rotation-ready' && !rotation.native) {
-      rotation.native = send('preview-rotation-start', rotation.gesture, { dx: Math.round(rotation.dx), dy: Math.round(rotation.dy) });
-      if (!rotation.native) active.rotation = null;
-    } else if (data.type === 'preview-rotation-unavailable') active.rotation = null;
-    else if (rotation.native && data.type === 'preview-rotation-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
+    if (data.type === 'preview-rotation-cursor-ready' && !rotation.native) {
+      rotation.native = true;
+      sample(active, Math.sign(rotation.dx), Math.sign(rotation.dy));
+    } else if (data.type === 'preview-rotation-cursor-unavailable') clearRotation(active);
+    else if (rotation.native && data.type === 'preview-rotation-cursor-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
       const ratio = window.devicePixelRatio || 1;
       active.move(data.dx / ratio, data.dy / ratio);
     }
@@ -31,7 +47,8 @@ export function createContinuousDrag(canvas, host, request) {
     const previous = active;
     if (!previous) return;
     active = null;
-    if (previous.rotation?.native) send('preview-rotation-end', previous.rotation.gesture);
+    const rotation = clearRotation(previous);
+    if (rotation) send('preview-rotation-cursor-end', rotation.gesture);
     if (canvas.hasPointerCapture(previous.pointer)) canvas.releasePointerCapture(previous.pointer);
     previous.end();
   }
@@ -44,7 +61,9 @@ export function createContinuousDrag(canvas, host, request) {
     const dy = event.clientY - drag.clientY;
     drag.clientX = event.clientX;
     drag.clientY = event.clientY;
-    if (!drag.rotation?.native && (dx || dy)) {
+    // 浏览器持有指针和按键状态；原生端只在每帧的捕获事件到来时采样。
+    if (drag.rotation?.native) sample(drag);
+    else if (dx || dy) {
       if (drag.rotation) Object.assign(drag.rotation, { dx, dy });
       drag.move(dx, dy);
     }
@@ -78,7 +97,7 @@ export function createContinuousDrag(canvas, host, request) {
       if (wrap && event.pointerType === 'mouse') {
         const gesture = ++nextGesture;
         // 旧宿主不会响应探测；收到确认前继续使用普通指针位移。
-        if (send('preview-rotation-probe', gesture)) active.rotation = { gesture, dx, dy, native: false };
+        if (send('preview-rotation-cursor-begin', gesture)) active.rotation = { gesture, dx, dy, native: false, frame: 0 };
       }
       if (dx || dy) onMove(dx, dy);
     },

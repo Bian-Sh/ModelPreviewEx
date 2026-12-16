@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using ModelPreviewer.Shell.Preview;
 using Xunit;
@@ -42,6 +43,43 @@ namespace ModelPreviewer.Shell.Tests
             Assert.Equal(new Point(900, -21), RotationCursorDrag.WrapTarget(displays, new Point(900, 0), new Point(0, -4)));
             Assert.Equal(new Point(900, -920), RotationCursorDrag.WrapTarget(displays, new Point(900, 1079), new Point(0, 4)));
             Assert.Equal(new Point(100, 1079), RotationCursorDrag.WrapTarget(displays, new Point(100, 0), new Point(0, -4)));
+        }
+
+        [Fact]
+        public void CapturedMotionWrapsWithoutCountingTheWarpOrRestoringPositionOnRelease()
+        {
+            var cursor = new Point(1900, 500);
+            var warps = new List<Point>();
+            var drag = new RotationCursorDrag(() => Staggered, () => cursor, target =>
+            {
+                warps.Add(target);
+                cursor = target;
+                return true;
+            });
+
+            Assert.True(drag.Begin(2));
+            Assert.Equal(Point.Empty, drag.Move(2, new Point(1, 0)));
+            cursor = new Point(1919, 500);
+            Assert.Null(drag.Move(1, new Point(1, 0)));
+            Assert.Empty(warps);
+            Assert.Equal(new Point(19, 0), drag.Move(2, Point.Empty));
+            Assert.Equal(new Point(-1280, 500), Assert.Single(warps));
+            cursor = new Point(-1270, 500);
+            Assert.Equal(new Point(10, 0), drag.Move(2, Point.Empty));
+            drag.Stop(2);
+            Assert.Equal(new Point(-1270, 500), cursor);
+            Assert.Null(drag.Move(2, Point.Empty));
+            Assert.Single(warps);
+        }
+
+        [Fact]
+        public void FirstCapturedFrameCanAlreadyBeAtTheDesktopEdge()
+        {
+            var cursor = new Point(1919, 500);
+            var drag = new RotationCursorDrag(() => Staggered, () => cursor, target => { cursor = target; return true; });
+            Assert.True(drag.Begin(8));
+            Assert.Equal(Point.Empty, drag.Move(8, new Point(1, 0)));
+            Assert.Equal(new Point(-1280, 500), cursor);
         }
     }
 }

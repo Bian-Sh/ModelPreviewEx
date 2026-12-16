@@ -56,7 +56,7 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
       else if (mode === 'fly' && hasFlightDirection()) view.lookPixels(dx, dy);
       else view.orbitPixels(dx, dy, canvas.clientHeight);
       requestRender();
-    }, finishGesture, start, gesture.handle?.kind === 'ring');
+    }, finishGesture, start, start.isTrusted && event.isTrusted && gesture.handle?.kind === 'ring');
   }
 
   listen('pointerdown', (event) => {

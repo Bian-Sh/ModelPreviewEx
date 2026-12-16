@@ -619,34 +619,34 @@ async function verifyHostedRotation() {
       await page.waitForFunction((count) => window.__frames > count, before, { timeout: 2000 });
     }
     assert.notEqual((await page.evaluate(pixels)).hash, firstAngle, '宿主没有应答，旋转环仍应继续旋转');
-    const { request, gesture } = await page.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-rotation-probe'));
+    const { request, gesture } = await page.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-rotation-cursor-begin'));
     await page.evaluate(({ request, gesture }) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'preview-rotation-ready', request, gesture },
+      data: { type: 'preview-rotation-cursor-ready', request, gesture },
     })), { request, gesture });
-    const start = await page.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-rotation-start'));
-    assert.deepEqual([start.request, start.gesture, start.dx, start.dy], [1, gesture, 7, 4]);
+    const first = await page.waitForFunction(() => window.previewEvents.find((event) => event.type === 'preview-rotation-cursor-move')).then((value) => value.jsonValue());
+    assert.deepEqual([first.request, first.gesture, first.dx, first.dy], [1, gesture, 1, 1]);
     const settled = (await page.evaluate(pixels)).hash;
     await page.mouse.move(519, 412);
-    await page.waitForTimeout(80);
+    await page.waitForFunction(() => window.previewEvents.filter((event) => event.type === 'preview-rotation-cursor-move').length === 2);
     assert.equal((await page.evaluate(pixels)).hash, settled, '回绕后的浏览器坐标不能传给旋转环');
     const before = await page.evaluate(() => window.__frames);
     await page.evaluate(({ request, gesture }) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'preview-rotation-delta', request, gesture, dx: 29, dy: 12 },
-    })), start);
+      data: { type: 'preview-rotation-cursor-delta', request, gesture, dx: 29, dy: 12 },
+    })), first);
     await page.waitForFunction((count) => window.__frames > count, before);
     assert.notEqual((await page.evaluate(pixels)).hash, settled);
   } finally { await page.mouse.up(); }
   await verifyRelease(519, 412);
   const lifecycle = await page.evaluate(() => window.previewEvents.filter((event) => event.type.startsWith('preview-rotation-')));
   assert.deepEqual(lifecycle.map(({ type, gesture }) => [type, gesture]),
-    [['preview-rotation-probe', 1], ['preview-rotation-start', 1], ['preview-rotation-end', 1]]);
+    [['preview-rotation-cursor-begin', 1], ['preview-rotation-cursor-move', 1], ['preview-rotation-cursor-move', 1], ['preview-rotation-cursor-end', 1]]);
   await page.mouse.move(150, 245);
   assert.equal(await page.locator('#canvas').getAttribute('title') ?? '', '');
   await page.mouse.down();
   await page.mouse.move(105, 276, { steps: 4 });
   await page.mouse.up();
   await verifyRelease(105, 276);
-  assert.equal(await page.evaluate(() => window.previewEvents.filter((event) => event.type === 'preview-rotation-start').length), 1);
+  assert.equal(await page.evaluate(() => window.previewEvents.filter((event) => event.type === 'preview-rotation-cursor-begin').length), 1);
   console.log('宿主不回复时旋转环连续转动；确认后接管回绕、忽略光标跳量，松手不复位。');
 }
 

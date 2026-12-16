@@ -325,25 +325,20 @@ namespace ModelPreviewer.Shell.Preview
                         return;
                     }
                     if (messageRequest != request || modelPath == null) return;
-                    if (type == "preview-rotation-probe" && message.Gesture > 0)
+                    if (type == "preview-rotation-cursor-begin" && message.Gesture > 0)
                     {
-                        ReportRotation(IsHandleCreated && Visible ? "preview-rotation-ready" : "preview-rotation-unavailable", request, message.Gesture);
+                        var ready = IsHandleCreated && Visible && rotationCursor.Begin(message.Gesture);
+                        ReportRotation(ready ? "preview-rotation-cursor-ready" : "preview-rotation-cursor-unavailable", request, message.Gesture);
                         return;
                     }
-                    if (type == "preview-rotation-start" && message.Gesture > 0)
+                    if (type == "preview-rotation-cursor-move" && message.Gesture > 0)
                     {
-                        var id = message.Gesture;
-                        var selection = request;
-                        if (!IsHandleCreated || !Visible)
-                        {
-                            ReportRotation("preview-rotation-unavailable", selection, id);
-                            return;
-                        }
-                        rotationCursor.Start(id, GetAncestor(Handle, RootWindow), new Point(message.Dx, message.Dy), motion =>
-                            ReportRotation(motion.HasValue ? "preview-rotation-delta" : "preview-rotation-unavailable", selection, id, motion.GetValueOrDefault()));
+                        var motion = IsHandleCreated && Visible ? rotationCursor.Move(message.Gesture, new Point(message.Dx, message.Dy)) : null;
+                        if (!motion.HasValue) ReportRotation("preview-rotation-cursor-unavailable", request, message.Gesture);
+                        else if (!motion.Value.IsEmpty) ReportRotation("preview-rotation-cursor-delta", request, message.Gesture, motion.Value);
                         return;
                     }
-                    if (type == "preview-rotation-end" && message.Gesture > 0)
+                    if (type == "preview-rotation-cursor-end" && message.Gesture > 0)
                     {
                         rotationCursor.Stop(message.Gesture);
                         return;
@@ -412,7 +407,6 @@ namespace ModelPreviewer.Shell.Preview
                 disposed = true;
                 PreviewSettingsStore.Flush();
                 CloseBrowser();
-                rotationCursor.Dispose();
                 renderTimer.Dispose();
                 stageTimer.Dispose();
                 statusPanel.Dispose();

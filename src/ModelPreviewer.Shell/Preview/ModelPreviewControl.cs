@@ -158,6 +158,11 @@ namespace ModelPreviewer.Shell.Preview
             }
         }
 
+        private void ReportRotation(string type, int selection, int gesture, Point motion = default)
+        {
+            PostMessage(FormattableString.Invariant($"{{\"type\":\"{type}\",\"request\":{selection},\"gesture\":{gesture},\"dx\":{motion.X},\"dy\":{motion.Y}}}"));
+        }
+
         private void SendVisibility()
         {
             if (recovery?.RuntimeReady != true || Failed || disposed || rendererFailure != null) return;
@@ -320,17 +325,22 @@ namespace ModelPreviewer.Shell.Preview
                         return;
                     }
                     if (messageRequest != request || modelPath == null) return;
-                    if (type == "preview-rotation-start" && message.Gesture > 0 && IsHandleCreated && Visible)
+                    if (type == "preview-rotation-probe" && message.Gesture > 0)
+                    {
+                        ReportRotation(IsHandleCreated && Visible ? "preview-rotation-ready" : "preview-rotation-unavailable", request, message.Gesture);
+                        return;
+                    }
+                    if (type == "preview-rotation-start" && message.Gesture > 0)
                     {
                         var id = message.Gesture;
                         var selection = request;
-                        rotationCursor.Start(id, GetAncestor(Handle, RootWindow), new Point(message.Dx, message.Dy), motion =>
+                        if (!IsHandleCreated || !Visible)
                         {
-                            var reply = motion.HasValue
-                                ? FormattableString.Invariant($"\"type\":\"preview-rotation-delta\",\"dx\":{motion.Value.X},\"dy\":{motion.Value.Y}")
-                                : "\"type\":\"preview-rotation-unavailable\"";
-                            PostMessage(FormattableString.Invariant($"{{{reply},\"request\":{selection},\"gesture\":{id}}}"));
-                        });
+                            ReportRotation("preview-rotation-unavailable", selection, id);
+                            return;
+                        }
+                        rotationCursor.Start(id, GetAncestor(Handle, RootWindow), new Point(message.Dx, message.Dy), motion =>
+                            ReportRotation(motion.HasValue ? "preview-rotation-delta" : "preview-rotation-unavailable", selection, id, motion.GetValueOrDefault()));
                         return;
                     }
                     if (type == "preview-rotation-end" && message.Gesture > 0)

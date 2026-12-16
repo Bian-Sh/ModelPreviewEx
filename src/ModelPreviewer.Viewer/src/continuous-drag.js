@@ -13,9 +13,13 @@ export function createContinuousDrag(canvas, host, request) {
   }
 
   function receive({ data }) {
-    if (!active?.rotation || data?.request !== request || data.gesture !== active.rotation) return;
-    if (data.type === 'preview-rotation-unavailable') active.rotation = 0;
-    else if (data.type === 'preview-rotation-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
+    const rotation = active?.rotation;
+    if (!rotation || data?.request !== request || data.gesture !== rotation.gesture) return;
+    if (data.type === 'preview-rotation-ready' && !rotation.native) {
+      rotation.native = send('preview-rotation-start', rotation.gesture, { dx: Math.round(rotation.dx), dy: Math.round(rotation.dy) });
+      if (!rotation.native) active.rotation = null;
+    } else if (data.type === 'preview-rotation-unavailable') active.rotation = null;
+    else if (rotation.native && data.type === 'preview-rotation-delta' && Number.isFinite(data.dx) && Number.isFinite(data.dy)) {
       const ratio = window.devicePixelRatio || 1;
       active.move(data.dx / ratio, data.dy / ratio);
     }
@@ -27,7 +31,7 @@ export function createContinuousDrag(canvas, host, request) {
     const previous = active;
     if (!previous) return;
     active = null;
-    if (previous.rotation) send('preview-rotation-end', previous.rotation);
+    if (previous.rotation?.native) send('preview-rotation-end', previous.rotation.gesture);
     if (canvas.hasPointerCapture(previous.pointer)) canvas.releasePointerCapture(previous.pointer);
     previous.end();
   }
@@ -40,8 +44,10 @@ export function createContinuousDrag(canvas, host, request) {
     const dy = event.clientY - drag.clientY;
     drag.clientX = event.clientX;
     drag.clientY = event.clientY;
-    // 旋转环只消费宿主扣除回绕后的增量，不把光标跳变当成拖动。
-    if (!drag.rotation && (dx || dy)) drag.move(dx, dy);
+    if (!drag.rotation?.native && (dx || dy)) {
+      if (drag.rotation) Object.assign(drag.rotation, { dx, dy });
+      drag.move(dx, dy);
+    }
     event.stopImmediatePropagation();
     event.preventDefault();
   }
@@ -64,14 +70,15 @@ export function createContinuousDrag(canvas, host, request) {
       finish();
       active = {
         pointer: event.pointerId, button: start.button, buttonMask: [1, 4, 2][start.button],
-        clientX: event.clientX, clientY: event.clientY, move: onMove, end, rotation: 0,
+        clientX: event.clientX, clientY: event.clientY, move: onMove, end, rotation: null,
       };
       canvas.setPointerCapture(event.pointerId);
       const dx = event.clientX - start.clientX;
       const dy = event.clientY - start.clientY;
       if (wrap && event.pointerType === 'mouse') {
         const gesture = ++nextGesture;
-        if (send('preview-rotation-start', gesture, { dx: Math.round(dx), dy: Math.round(dy) })) active.rotation = gesture;
+        // 旧宿主不会响应探测；收到确认前继续使用普通指针位移。
+        if (send('preview-rotation-probe', gesture)) active.rotation = { gesture, dx, dy, native: false };
       }
       if (dx || dy) onMove(dx, dy);
     },

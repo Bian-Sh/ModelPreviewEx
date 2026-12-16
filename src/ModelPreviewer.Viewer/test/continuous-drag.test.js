@@ -42,18 +42,39 @@ test.each([[false, true, 'mouse'], [true, false, 'mouse'], [true, true, 'pen']])
   },
 );
 
-test('旋转环忽略回绕跳量，按视口 DPI 应用原生增量，松开即停止', () => {
+test('宿主不认识回绕协议时，旋转环仍持续使用鼠标位移', () => {
   const test = setup();
   test.begin(true);
+  test.pointer('pointermove', 37, 23);
+  test.pointer('pointermove', 44, 27);
+  test.pointer('pointerup', 44, 27);
+  expect(test.onMove.mock.calls).toEqual([[10, 0], [7, 3], [7, 4]]);
+  expect(test.host.postMessage.mock.calls.map(([message]) => message.type)).toEqual(['preview-rotation-probe']);
+  expect(test.onEnd).toHaveBeenCalledOnce();
+  test.receive('preview-rotation-ready');
+  expect(test.host.postMessage).toHaveBeenCalledOnce();
+  test.drag.dispose();
+});
+
+test('宿主就绪后才接管旋转，忽略回绕跳量并按视口 DPI 应用原生增量', () => {
+  const test = setup();
+  test.begin(true);
+  test.pointer('pointermove', 37, 23);
+  test.receive('preview-rotation-ready', { gesture: 2 });
+  test.receive('preview-rotation-delta');
+  test.pointer('pointermove', 40, 19);
+  test.receive('preview-rotation-ready');
+  test.receive('preview-rotation-ready');
   test.pointer('pointermove', -1600, 1200);
   test.receive('preview-rotation-delta', { request: 6 });
   test.receive('preview-rotation-delta', { gesture: 2 });
   test.receive('preview-rotation-delta');
   test.pointer('pointerup', -1600, 1200);
   test.receive('preview-rotation-delta');
-  expect(test.onMove.mock.calls).toEqual([[10, 0], [6, -2]]);
+  expect(test.onMove.mock.calls).toEqual([[10, 0], [7, 3], [3, -4], [6, -2]]);
   expect(test.host.postMessage.mock.calls.map(([message]) => message)).toEqual([
-    { source: 'model-previewer', type: 'preview-rotation-start', request: 7, gesture: 1, dx: 10, dy: 0 },
+    { source: 'model-previewer', type: 'preview-rotation-probe', request: 7, gesture: 1 },
+    { source: 'model-previewer', type: 'preview-rotation-start', request: 7, gesture: 1, dx: 3, dy: -4 },
     { source: 'model-previewer', type: 'preview-rotation-end', request: 7, gesture: 1 },
   ]);
   expect(test.onEnd).toHaveBeenCalledOnce();
@@ -63,6 +84,7 @@ test('旋转环忽略回绕跳量，按视口 DPI 应用原生增量，松开即
 test('宿主无法采样时恢复普通拖动，丢失捕获时结束', () => {
   const test = setup();
   test.begin(true);
+  test.receive('preview-rotation-ready');
   test.receive('preview-rotation-unavailable');
   test.pointer('pointermove', 35, 19);
   test.pointer('lostpointercapture', 35, 19);

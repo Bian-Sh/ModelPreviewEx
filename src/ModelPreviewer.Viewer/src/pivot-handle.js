@@ -38,6 +38,7 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
   function finishGesture() {
     if (gesture?.handle) onPivot(gesture.handle.kind === 'ring' ? `axis-${gesture.handle.index}` :
       `${gesture.handle.kind}-${gesture.handle.index}`, view.pivot);
+    gizmo.endGrip();
     gesture = null;
     flyKeys.clear();
     view.endManual();
@@ -55,7 +56,7 @@ export function createPivotHandle({ canvas, model, box, view, drag, scaleAxis, r
       else if (mode === 'fly' && hasFlightDirection()) view.lookPixels(dx, dy);
       else view.orbitPixels(dx, dy, canvas.clientHeight);
       requestRender();
-    }, finishGesture, start);
+    }, finishGesture, start, gesture.handle?.kind === 'ring');
   }
 
   listen('pointerdown', (event) => {

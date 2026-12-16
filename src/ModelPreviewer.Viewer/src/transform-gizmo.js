@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BufferAttribute, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial,
+  BoxGeometry, BufferAttribute, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, MathUtils, Mesh, MeshBasicMaterial,
   PlaneGeometry, Raycaster, Scene, SphereGeometry, TorusGeometry, Vector2, Vector3,
 } from 'three';
 import { canvasPoint } from './mesh-pivot.js';
@@ -13,6 +13,7 @@ const SELECTED = new Color(0xffcf54);
 const AXIS_NAMES = ['X', 'Y', 'Z'];
 const TOOL_SIZE = { move: 90, rotate: 58, scale: 62 };
 const RING_RADIUS = 0.85;
+const SCALE_LENGTH = 0.94;
 const PLANE_SIDE = 0.235;
 const PLANE_BORDER = 0.018;
 const PLANE_OFFSET = 0.135;
@@ -41,6 +42,7 @@ export function createTransformGizmo(canvas, view, scaleAxis) {
   let shown = true;
   let hovered = null;
   let selected = null;
+  let scaleGrip = null;
   scene.add(root);
 
   function mesh(parent, geometry, material) {
@@ -78,16 +80,19 @@ export function createTransformGizmo(canvas, view, scaleAxis) {
     for (const tool of ['move', 'scale']) {
       const moving = tool === 'move';
       const item = entry(tool, moving ? 'axis' : 'scale', index, AXIS_COLORS[index], `${AXIS_NAMES[index]} 轴${moving ? '平移' : '缩放'}`);
-      const length = moving ? 0.79 : 0.94;
+      const length = moving ? 0.79 : SCALE_LENGTH;
       const shaftRadius = moving ? 0.015 : 0.019;
       const hitRadius = moving ? 0.045 : 0.066;
       const capPosition = moving ? 0.89 : length;
       item.group.quaternion.setFromUnitVectors(UP, axis);
-      mesh(item.group, new CylinderGeometry(shaftRadius, shaftRadius, length, 10), item.material).position.y = length / 2;
+      const shaft = mesh(item.group, new CylinderGeometry(shaftRadius, shaftRadius, length, 10), item.material);
+      shaft.position.y = length / 2;
       item.detail = item.material.clone();
       item.detail.vertexColors = true;
-      const cap = moving ? new ConeGeometry(0.079, 0.22, 16) : new BoxGeometry(0.16, 0.16, 0.16);
-      mesh(item.group, shadeCap(cap), item.detail).position.y = capPosition;
+      const capGeometry = moving ? new ConeGeometry(0.079, 0.22, 16) : new BoxGeometry(0.16, 0.16, 0.16);
+      const cap = mesh(item.group, shadeCap(capGeometry), item.detail);
+      cap.position.y = capPosition;
+      if (!moving) Object.assign(item, { shaft, cap });
       addTarget(item, new CylinderGeometry(hitRadius, hitRadius, length, 8)).position.y = length / 2;
       addTarget(item, new BoxGeometry(0.22, 0.23, 0.22)).position.y = capPosition;
     }
@@ -159,6 +164,12 @@ export function createTransformGizmo(canvas, view, scaleAxis) {
     return projectDirection(view.pivot, axis.clone().multiplyScalar(root.scale.x * 0.25), camera);
   }
 
+  function resizeScaleHandle(item, factor) {
+    item.shaft.scale.y = factor;
+    item.shaft.position.y = SCALE_LENGTH * factor / 2;
+    item.cap.position.y = SCALE_LENGTH * factor;
+  }
+
   return {
     pick(event, camera) {
       update(camera);
@@ -182,11 +193,30 @@ export function createTransformGizmo(canvas, view, scaleAxis) {
         const direction = (onScreen.lengthSq() >= 1 ? onScreen : projectAxis(tangent.crossVectors(axis, eye), camera)).normalize();
         return (dx, dy) => view.rotateAround(axis, -(dx * direction.x + dy * direction.y) / 48);
       }
-      if (item.kind === 'axis' || item.kind === 'scale') {
+      if (item.kind === 'scale') {
+        const axis = item.axis.clone().multiplyScalar(root.scale.x * SCALE_LENGTH);
+        const direction = projectDirection(view.pivot, axis, camera);
+        const screenLength = direction.length();
+        direction.normalize();
+        const depthStep = camera.isPerspectiveCamera ? axis.dot(camera.getWorldDirection(new Vector3())) /
+          -view.pivot.clone().applyMatrix4(camera.matrixWorldInverse).z : 0;
+        const maxFactor = depthStep < 0 ? Math.min(64, -0.8 / depthStep) : 64;
+        let slide = 0;
+        scaleGrip = item;
+        return (dx, dy) => {
+          const pixels = dx * direction.x + dy * direction.y;
+          slide += pixels;
+          // 透视投影下屏幕距离与世界轴长不是线性关系，反算轴长以对齐拖动位置。
+          const projected = Math.max(0, 1 + slide / Math.max(1e-6, screenLength));
+          const factor = projected / Math.max(1e-6, 1 + (1 - projected) * depthStep);
+          resizeScaleHandle(item, MathUtils.clamp(factor, 0.1, maxFactor));
+          scaleAxis(item.index, pixels);
+        };
+      }
+      if (item.kind === 'axis') {
         const onScreen = projectAxis(item.axis, camera);
         const length = onScreen.length();
         const direction = onScreen.normalize();
-        if (item.kind === 'scale') return (dx, dy) => scaleAxis(item.index, dx * direction.x + dy * direction.y);
         const movement = new Vector3();
         const scale = -root.scale.x * 0.25 / Math.max(4, length);
         return (dx, dy) => view.translateCamera(movement.copy(item.axis).multiplyScalar((dx * direction.x + dy * direction.y) * scale));
@@ -201,6 +231,10 @@ export function createTransformGizmo(canvas, view, scaleAxis) {
       const movement = new Vector3();
       return (dx, dy) => view.translateCamera(movement.copy(first).multiplyScalar((dx * secondScreen.y - dy * secondScreen.x) * scale)
         .addScaledVector(second, (firstScreen.x * dy - firstScreen.y * dx) * scale));
+    },
+    endGrip() {
+      if (scaleGrip) resizeScaleHandle(scaleGrip, 1);
+      scaleGrip = null;
     },
     highlight,
     render(renderer, camera) {

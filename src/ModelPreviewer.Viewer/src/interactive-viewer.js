@@ -187,7 +187,10 @@ export async function startViewer({ canvas, container, params, hostBridge, force
   }
 
   function visibilityChanged() {
-    if (!paneVisible || document.hidden) cancelFrames();
+    if (!paneVisible || document.hidden) {
+      drag?.finish();
+      cancelFrames();
+    }
     else {
       resize();
       requestRender();
@@ -405,7 +408,7 @@ export async function startViewer({ canvas, container, params, hostBridge, force
     view.setAutoRotate(autoRotate);
     environment = createSceneEnvironment(scene, box);
     gizmo = createOrientationGizmo({ canvas, container, view, onChange: requestRender });
-    drag = createContinuousDrag(canvas, container.querySelector('#drag-cursor'));
+    drag = createContinuousDrag(canvas, hostBridge, activeRequest);
     handle = createPivotHandle({
       canvas, model: modelRoot, box, view, drag, requestRender,
       scaleAxis(index, pixels) {

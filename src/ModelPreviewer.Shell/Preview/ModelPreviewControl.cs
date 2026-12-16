@@ -25,6 +25,7 @@ namespace ModelPreviewer.Shell.Preview
         private readonly Panel statusPanel = new Panel { Dock = DockStyle.Fill, BackColor = PreviewBackground };
         private readonly System.Windows.Forms.Timer stageTimer = new System.Windows.Forms.Timer { Interval = 120 };
         private readonly System.Windows.Forms.Timer renderTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        private readonly RotationCursorDrag rotationCursor = new RotationCursorDrag();
         private readonly Stopwatch renderWait = new Stopwatch();
         private readonly PreviewRenderRecovery recovery;
         private readonly string sessionId = Guid.NewGuid().ToString("N");
@@ -101,6 +102,7 @@ namespace ModelPreviewer.Shell.Preview
 
         public void LoadModel(string filePath)
         {
+            rotationCursor.Stop();
             modelPath = filePath;
             request++;
             recovery.FirstFramePending = false;
@@ -111,6 +113,7 @@ namespace ModelPreviewer.Shell.Preview
 
         internal void UnloadModel()
         {
+            rotationCursor.Stop();
             modelPath = null;
             request++;
             recovery.FirstFramePending = false;
@@ -166,6 +169,7 @@ namespace ModelPreviewer.Shell.Preview
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            if (!Visible) rotationCursor?.Stop();
             SendVisibility();
             UpdateRenderWatch();
         }
@@ -180,6 +184,7 @@ namespace ModelPreviewer.Shell.Preview
 
         private void RendererFailed(string message)
         {
+            rotationCursor.Stop();
             rendererFailure = message;
             UpdateRenderWatch();
         }
@@ -281,7 +286,11 @@ namespace ModelPreviewer.Shell.Preview
                 {
                     if (cancellation.IsCancellationRequested || Failed || rendererFailure != null || !host.IsViewerPage(e.Source)) return;
                     var json = e.WebMessageAsJson;
-                    var updated = PreviewSettings.FromMessage(json, out var type, out var messageRequest, out var software);
+                    var message = PreviewSettings.ReadViewerMessage(json);
+                    if (message == null) return;
+                    var type = message.Type;
+                    var messageRequest = message.Request;
+                    var software = message.Software;
                     if (type == "preview-runtime-ready" && !recovery.RuntimeReady)
                     {
                         recovery.RuntimeReady = true;
@@ -311,6 +320,25 @@ namespace ModelPreviewer.Shell.Preview
                         return;
                     }
                     if (messageRequest != request || modelPath == null) return;
+                    if (type == "preview-rotation-start" && message.Gesture > 0 && IsHandleCreated && Visible)
+                    {
+                        var id = message.Gesture;
+                        var selection = request;
+                        rotationCursor.Start(id, GetAncestor(Handle, RootWindow), new Point(message.Dx, message.Dy), motion =>
+                        {
+                            var reply = motion.HasValue
+                                ? FormattableString.Invariant($"\"type\":\"preview-rotation-delta\",\"dx\":{motion.Value.X},\"dy\":{motion.Value.Y}")
+                                : "\"type\":\"preview-rotation-unavailable\"";
+                            PostMessage(FormattableString.Invariant($"{{{reply},\"request\":{selection},\"gesture\":{id}}}"));
+                        });
+                        return;
+                    }
+                    if (type == "preview-rotation-end" && message.Gesture > 0)
+                    {
+                        rotationCursor.Stop(message.Gesture);
+                        return;
+                    }
+                    var updated = message.Settings;
                     if (updated != null) PreviewSettingsStore.Queue(updated);
                     else if (json.Length <= 4096) PreviewLog.Info("Viewer：" + json);
                     switch (type)
@@ -353,6 +381,7 @@ namespace ModelPreviewer.Shell.Preview
 
         private void CloseBrowser()
         {
+            rotationCursor.Stop();
             browserLifetime?.Cancel();
             browserLifetime?.Dispose();
             browserLifetime = null;
@@ -373,6 +402,7 @@ namespace ModelPreviewer.Shell.Preview
                 disposed = true;
                 PreviewSettingsStore.Flush();
                 CloseBrowser();
+                rotationCursor.Dispose();
                 renderTimer.Dispose();
                 stageTimer.Dispose();
                 statusPanel.Dispose();

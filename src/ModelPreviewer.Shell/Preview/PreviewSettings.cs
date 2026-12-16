@@ -38,7 +38,7 @@ namespace ModelPreviewer.Shell.Preview
         }
 
         [DataContract]
-        private sealed class Message
+        internal sealed class Message
         {
             [DataMember(Name = "source")]
             public string Source { get; set; }
@@ -52,6 +52,16 @@ namespace ModelPreviewer.Shell.Preview
             public bool? AutoRotate { get; set; }
             [DataMember(Name = "software")]
             public bool? Software { get; set; }
+
+            [DataMember(Name = "gesture")]
+            public int Gesture { get; set; }
+            [DataMember(Name = "dx")]
+            public int Dx { get; set; }
+            [DataMember(Name = "dy")]
+            public int Dy { get; set; }
+
+            internal PreviewSettings Settings => Type == "settings" && Padding.HasValue && AutoRotate.HasValue
+                ? new PreviewSettings(Padding, AutoRotate.Value) : null;
         }
 
         public static PreviewSettings Read(Stream input)
@@ -70,26 +80,17 @@ namespace ModelPreviewer.Shell.Preview
                 new Document { Preview = new PreviewSettings(Padding, AutoRotate) });
         }
 
-        public static PreviewSettings FromMessage(string json) => FromMessage(json, out _, out _, out _);
+        public static PreviewSettings FromMessage(string json) => ReadViewerMessage(json)?.Settings;
 
-        internal static PreviewSettings FromMessage(string json, out string messageType, out int? request, out bool? software)
+        internal static Message ReadViewerMessage(string json)
         {
-            messageType = null;
-            request = null;
-            software = null;
             if (string.IsNullOrEmpty(json) || json.Length > 4096) return null;
             try
             {
                 using (var input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
                 {
                     var message = (Message)new DataContractJsonSerializer(typeof(Message)).ReadObject(input);
-                    if (message?.Source != "model-previewer") return null;
-                    messageType = message.Type;
-                    request = message.Request;
-                    software = message.Software;
-                    if (messageType != "settings" ||
-                        !message.Padding.HasValue || !message.AutoRotate.HasValue) return null;
-                    return new PreviewSettings(message.Padding, message.AutoRotate.Value);
+                    return message?.Source == "model-previewer" ? message : null;
                 }
             }
             catch (SerializationException) { return null; }

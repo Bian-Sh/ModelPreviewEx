@@ -52,9 +52,22 @@ namespace ModelPreviewer.Shell.Tests
             var messageType = type ?? "preview-renderer-mode";
             var value = software == true ? "true" : "false";
             var json = "{\"source\":\"" + source + "\",\"type\":\"" + messageType + "\",\"software\":" + value + ",\"padding\":27,\"autoRotate\":true}";
-            Assert.Null(PreviewSettings.FromMessage(json, out var parsedType, out _, out var parsedSoftware));
-            Assert.Equal(type, parsedType);
-            Assert.Equal(software, parsedSoftware);
+            var message = PreviewSettings.ReadViewerMessage(json);
+            Assert.Null(message?.Settings);
+            Assert.Equal(type, message?.Type);
+            Assert.Equal(software, message?.Software);
+        }
+
+        [Fact]
+        public void RotationMessageCarriesSelectionGestureAndMotion()
+        {
+            var message = PreviewSettings.ReadViewerMessage("{\"source\":\"model-previewer\",\"type\":\"preview-rotation-start\",\"request\":7,\"gesture\":2,\"dx\":-12,\"dy\":3}");
+            Assert.Equal("preview-rotation-start", message.Type);
+            Assert.Equal(7, message.Request);
+            Assert.Equal(2, message.Gesture);
+            Assert.Equal(-12, message.Dx);
+            Assert.Equal(3, message.Dy);
+            Assert.Null(message.Settings);
         }
     }
 }

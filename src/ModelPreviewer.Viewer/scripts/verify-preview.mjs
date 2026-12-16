@@ -125,7 +125,8 @@ function installPreviewBridge() {
   window.chrome ??= {};
   window.chrome.webview = new EventTarget();
   window.chrome.webview.postMessage = (message) => window.previewEvents.push(message);
-  window.addEventListener('pointerdown', (event) => { window.testPointerId = event.pointerId; }, true);
+  window.addEventListener('pointerup', (event) => { window.lastRelease = [event.clientX, event.clientY]; }, true);
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) window.usedPointerLock = true; });
   if (new URLSearchParams(location.search).has('hold-first-frame')) {
     const schedule = window.requestAnimationFrame.bind(window);
     window.holdViewerFrames = true;
@@ -485,12 +486,9 @@ async function flatStage() {
   await page.waitForTimeout(100);
 }
 
-async function relativeMotion(dx, dy, buttons) {
-  await page.evaluate(({ x, y, pressed }) => {
-    const event = new PointerEvent('pointermove', { pointerId: window.testPointerId, pointerType: 'mouse', buttons: pressed });
-    Object.defineProperties(event, { movementX: { value: x }, movementY: { value: y } });
-    window.dispatchEvent(event);
-  }, { x: dx, y: dy, pressed: buttons });
+async function verifyRelease(x, y) {
+  const release = await page.evaluate(() => ({ position: window.lastRelease, locked: Boolean(window.usedPointerLock) }));
+  assert.deepEqual(release, { position: [x, y], locked: false });
 }
 
 async function mouseCenter(locator) {
@@ -581,14 +579,14 @@ async function verifyHandleRotation() {
     await page.mouse.move(ring.x + 12, ring.y + 5, { steps: 3 });
     for (let step = 1; step <= 3; step++) {
       const before = await page.evaluate(() => window.__frames);
-      if (await page.evaluate(() => Boolean(document.pointerLockElement))) await relativeMotion(8, 4, 1);
-      else await page.mouse.move(ring.x + 12 + step * 8, ring.y + 5 + step * 4);
+      await page.mouse.move(ring.x + 12 + step * 8, ring.y + 5 + step * 4);
       await page.waitForFunction((frames) => window.__frames > frames, before, { timeout: 3000 });
     }
     fps = await page.locator('#viewport-frame-count').textContent();
     assert.match(fps, /^(?:[1-9]\d*|<1) FPS$/, '旋转手柄已经出帧，应显示实际 FPS');
     await page.screenshot({ path: join(output, 'viewer-handle-fps.png') });
   } finally { await page.mouse.up(); }
+  await verifyRelease(ring.x + 36, ring.y + 17);
   await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'pivot' && event.kind.startsWith('axis-')));
   assert.notEqual((await page.evaluate(pixels)).hash, beforeGrip);
   await page.waitForFunction(() => document.querySelector('#viewport-frame-count').textContent === '渲染暂停');
@@ -596,6 +594,84 @@ async function verifyHandleRotation() {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.__frames), settled);
   console.log(`旋转手柄拖动显示 ${fps}，放开后停止重绘并显示渲染暂停。`);
+}
+
+async function verifyHostedRotation() {
+  await page.goto(`${origin}/index.html?mode=interactive&hosted=1`);
+  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-runtime-ready'));
+  await page.evaluate(() => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'preview-open', request: 1, model: '/fixtures/plain.glb' },
+  })));
+  await page.waitForFunction(() => window.previewEvents.some((event) => event.type === 'preview-ready'));
+  const ring = await visiblePoint('ring');
+  assert(ring, '未找到旋转环');
+  await page.mouse.move(ring.x, ring.y);
+  assert.match(await page.locator('#canvas').getAttribute('title'), /轴旋转/);
+  await page.mouse.down();
+  try {
+    const frames = await page.evaluate(() => window.__frames);
+    await page.mouse.move(ring.x + 14, ring.y + 9);
+    await page.waitForFunction((before) => window.__frames > before, frames);
+    const start = await page.evaluate(() => window.previewEvents.find((event) => event.type === 'preview-rotation-start'));
+    assert.deepEqual([start.request, start.dx, start.dy], [1, 14, 9]);
+    const settled = (await page.evaluate(pixels)).hash;
+    await page.mouse.move(519, 412);
+    await page.waitForTimeout(80);
+    assert.equal((await page.evaluate(pixels)).hash, settled, '回绕后的浏览器坐标不能传给旋转环');
+    await page.evaluate(({ request, gesture }) => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'preview-rotation-delta', request, gesture, dx: 29, dy: 12 },
+    })), start);
+    await page.waitForFunction((before) => window.__frames > before, frames + 1);
+    assert.notEqual((await page.evaluate(pixels)).hash, settled);
+  } finally { await page.mouse.up(); }
+  await verifyRelease(519, 412);
+  const lifecycle = await page.evaluate(() => window.previewEvents.filter((event) => event.type.startsWith('preview-rotation-')));
+  assert.deepEqual(lifecycle.map(({ type, gesture }) => [type, gesture]), [['preview-rotation-start', 1], ['preview-rotation-end', 1]]);
+  await page.mouse.move(150, 245);
+  assert.equal(await page.locator('#canvas').getAttribute('title') ?? '', '');
+  await page.mouse.down();
+  await page.mouse.move(105, 276, { steps: 4 });
+  await page.mouse.up();
+  await verifyRelease(105, 276);
+  assert.equal(await page.evaluate(() => window.previewEvents.filter((event) => event.type === 'preview-rotation-start').length), 1);
+  console.log('仅旋转手柄请求宿主回绕；忽略光标跳量，空白拖动和松手不锁定光标。');
+}
+
+async function verifyScaleAxisDrag() {
+  await openModel('plain.glb');
+  await page.locator('#view-angles').click();
+  await page.locator('[data-view="front"]').click();
+  await page.waitForTimeout(350);
+  await page.locator('[data-tool="scale"]').click();
+  function selectedCapAt(y) {
+    const canvas = document.querySelector('#canvas');
+    const sample = document.createElement('canvas');
+    sample.width = 12;
+    sample.height = 10;
+    const context = sample.getContext('2d');
+    context.drawImage(canvas, canvas.width / 2 - 6, y - 5, 12, 10, 0, 0, 12, 10);
+    const { data } = context.getImageData(0, 0, 12, 10);
+    let yellow = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (r > 150 && g > 130 && b < 130 && r - b > 65 && g - b > 55) yellow++;
+    }
+    return yellow > 38;
+  }
+  await page.mouse.move(270, 182);
+  assert.equal(await page.locator('#canvas').getAttribute('title'), 'Y 轴缩放');
+  await page.mouse.down();
+  try {
+    await page.mouse.move(276, 145, { steps: 5 });
+    await page.waitForFunction(selectedCapAt, 145);
+    await page.screenshot({ path: join(output, 'viewer-scale-axis-extended.png') });
+    await page.mouse.move(276, 211, { steps: 5 });
+    await page.waitForFunction(selectedCapAt, 211);
+    await page.screenshot({ path: join(output, 'viewer-scale-axis-shortened.png') });
+  } finally { await page.mouse.up(); }
+  await verifyRelease(276, 211);
+  await page.waitForFunction(selectedCapAt, 182);
+  console.log('单轴缩放方块在屏幕上跟随拖动，松开后恢复原长度。');
 }
 
 async function verifyViewer() {
@@ -644,13 +720,12 @@ async function verifyViewer() {
   const beforeAltDolly = (await page.evaluate(pixels)).visible;
   await page.keyboard.down('Alt');
   await page.mouse.down({ button: 'right' });
-  await page.waitForFunction(() => !document.querySelector('#drag-cursor').hidden, null, { timeout: 5000 });
-  await relativeMotion(80, 0, 2);
+  await page.mouse.move(340, 235, { steps: 2 });
   await page.waitForTimeout(120);
   assert((await page.evaluate(pixels)).visible < beforeAltDolly);
   await page.mouse.up({ button: 'right' });
   await page.keyboard.up('Alt');
-  await page.waitForFunction(() => !document.pointerLockElement);
+  await verifyRelease(340, 235);
   await page.locator('#view-angles').click();
   await page.locator('[data-view="right"]').click();
   await page.waitForTimeout(350);
@@ -667,33 +742,15 @@ async function verifyViewer() {
   await page.mouse.down({ button: 'middle' });
   await page.mouse.move(284, 250, { steps: 10 });
   await page.mouse.up({ button: 'middle' });
+  await verifyRelease(284, 250);
   await page.waitForTimeout(120);
   assert.notEqual((await page.evaluate(pixels)).hash, beforePan);
   const beforeRotate = (await page.evaluate(pixels)).hash;
-  await page.mouse.move(240, 240);
+  await page.mouse.move(145, 225);
   await page.mouse.down();
-  await page.mouse.move(260, 205, { steps: 4 });
-  await page.waitForFunction(() => document.pointerLockElement?.id === 'canvas' && !document.querySelector('#drag-cursor').hidden,
-    null, { timeout: 5000 });
-  const wrapped = await page.evaluate(() => {
-    const cursor = document.querySelector('#drag-cursor');
-    const before = new DOMMatrix(cursor.style.transform).m42;
-    const movement = new PointerEvent('pointermove', { pointerId: window.testPointerId, pointerType: 'mouse', buttons: 1 });
-    Object.defineProperties(movement, { movementX: { value: 18 }, movementY: { value: -Math.floor(before) - 20 } });
-    window.dispatchEvent(movement);
-    const after = new DOMMatrix(cursor.style.transform).m42;
-    return { before, after, height: document.querySelector('#canvas').clientHeight, hidden: cursor.hidden,
-      drawn: cursor.getBoundingClientRect().height > 0 && new DOMMatrix(getComputedStyle(cursor).transform).m42 === after };
-  });
-  assert(!wrapped.hidden && wrapped.drawn && wrapped.after > wrapped.height - 23 && wrapped.after < wrapped.height - 18, JSON.stringify(wrapped));
-  await page.waitForTimeout(100);
-  await page.screenshot({ path: join(output, 'viewer-wrap.png') });
-  const edgeImage = (await page.evaluate(pixels)).hash;
-  await relativeMotion(49, 19, 1);
-  await page.waitForTimeout(150);
-  assert.notEqual((await page.evaluate(pixels)).hash, edgeImage);
+  await page.mouse.move(194, 197, { steps: 4 });
   await page.mouse.up();
-  await page.waitForFunction(() => !document.pointerLockElement && document.querySelector('#drag-cursor').hidden);
+  await verifyRelease(194, 197);
   await page.waitForTimeout(160);
   assert.notEqual((await page.evaluate(pixels)).hash, beforeRotate);
   await page.locator('#view-options summary').click();
@@ -739,7 +796,7 @@ async function verifyViewer() {
   await page.mouse.down();
   await page.mouse.move(343, 240, { steps: 5 });
   await page.mouse.up();
-  await page.waitForFunction(() => !document.pointerLockElement);
+  await verifyRelease(343, 240);
   assert.notEqual((await page.evaluate(pixels)).hash, beforeMove);
 
   await page.locator('#reset-view').click();
@@ -753,7 +810,7 @@ async function verifyViewer() {
   await page.mouse.down();
   await page.mouse.move(270, 276, { steps: 5 });
   await page.mouse.up();
-  await page.waitForFunction(() => !document.pointerLockElement);
+  await verifyRelease(270, 276);
   assert.notEqual((await page.evaluate(pixels)).hash, beforeScale);
   await page.keyboard.press('e');
   assert.equal(await page.locator('[data-tool="rotate"]').getAttribute('aria-pressed'), 'true');
@@ -768,6 +825,8 @@ async function verifyViewer() {
     row.x >= menu.x && row.y >= menu.y && row.height >= 25 && (!index || row.y >= menuRows[index - 1].y + menuRows[index - 1].height)));
   await page.screenshot({ path: join(output, 'viewer-render-menu.png') });
 
+  await verifyHostedRotation();
+  await verifyScaleAxisDrag();
   await openModel('animated-fbx.fbx');
   if (mode === '--interactions-only') await verifyAnimationInput();
   await page.locator('#clip-select').selectOption('0');
@@ -806,7 +865,11 @@ async function verifyViewer() {
 }
 
 try {
-  if (mode === '--render-quality-only') {
+  if (mode === '--cursor-only') {
+    await verifyHostedRotation();
+    await verifyScaleAxisDrag();
+    assert.deepEqual(exceptions, []);
+  } else if (mode === '--render-quality-only') {
     await openModel('plain.glb');
     await verifyHandleRotation();
     await verifySoftwareResolution();

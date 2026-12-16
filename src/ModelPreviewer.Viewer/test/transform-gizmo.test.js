@@ -1,9 +1,8 @@
-import { OrthographicCamera, Vector3 } from 'three';
+import { OrthographicCamera, PerspectiveCamera, Vector2, Vector3 } from 'three';
 import { createTransformGizmo } from '../src/transform-gizmo.js';
 
-function setup() {
+function setup(camera = new OrthographicCamera(-4, 4, 4, -4, 0.01, 100)) {
   const canvas = { clientWidth: 480, clientHeight: 480, getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 480 }) };
-  const camera = new OrthographicCamera(-4, 4, 4, -4, 0.01, 100);
   const view = { pivot: new Vector3(), rotateAround: vi.fn(), dollyPixels: vi.fn() };
   const scaleAxis = vi.fn();
   const gizmo = createTransformGizmo(canvas, view, scaleAxis);
@@ -46,5 +45,36 @@ test('轴端只发送所选轴的拖动增量，中心方块单独变焦', () =>
   gizmo.grip(pick(240, 240), camera)(10, -5);
   expect(view.dollyPixels).toHaveBeenCalledExactlyOnceWith(-15);
   expect(scaleAxis).toHaveBeenCalledTimes(3);
+  gizmo.dispose();
+});
+
+test.each(['正交', '透视'])('%s视图下选中轴端沿屏幕投影跟随并在松开时复位', (projection) => {
+  const { view, gizmo, camera, scaleAxis, lookFrom, pick } = setup(projection === '透视' ? new PerspectiveCamera(45, 1, 0.01, 100) : undefined);
+  lookFrom(4, 2, 10);
+  gizmo.setTool('scale');
+  let root;
+  const renderer = { clearDepth() {}, render(scene) { root = scene.children[0]; } };
+  function project(vector) { return new Vector2((vector.x + 1) * 240, (1 - vector.y) * 240); }
+  function screenPosition(mesh) { return project(mesh.getWorldPosition(new Vector3()).project(camera)); }
+  gizmo.render(renderer, camera);
+  const [xCap, yCap] = root.children.filter((group) => group.visible).map((group) => group.children[1]);
+  const xStart = screenPosition(xCap);
+  const yStart = screenPosition(yCap);
+  const direction = xStart.clone().sub(project(view.pivot.clone().project(camera))).normalize();
+  const hit = pick(xStart.x, xStart.y);
+  expect(hit.item.index).toBe(0);
+  const grip = gizmo.grip(hit, camera);
+  const perpendicular = new Vector2(direction.y, -direction.x);
+  for (const [delta, expected] of [[28, 28], [-46, -18]]) {
+    const pointer = direction.clone().multiplyScalar(delta).addScaledVector(perpendicular, 12);
+    grip(pointer.x, pointer.y);
+    gizmo.render(renderer, camera);
+    expect(screenPosition(xCap).distanceTo(xStart.clone().addScaledVector(direction, expected))).toBeLessThan(1e-6);
+    expect(screenPosition(yCap).distanceTo(yStart)).toBe(0);
+    expect(scaleAxis.mock.lastCall[1]).toBeCloseTo(delta);
+  }
+  gizmo.endGrip();
+  gizmo.render(renderer, camera);
+  expect(screenPosition(xCap).distanceTo(xStart)).toBe(0);
   gizmo.dispose();
 });

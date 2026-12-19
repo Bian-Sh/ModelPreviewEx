@@ -8,6 +8,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$nativeMethods = @(
+    'using System;'
+    'using System.Runtime.InteropServices;'
+    'public static class DesktopWindowInput {'
+    '  [DllImport("user32.dll", SetLastError = true)]'
+    '  private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);'
+    '  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]'
+    '  private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, string text, uint flags, uint timeout, out IntPtr result);'
+    '  public static bool Click(IntPtr hwnd) => hwnd != IntPtr.Zero && PostMessage(hwnd, 0x00F5, IntPtr.Zero, IntPtr.Zero);'
+    '  public static bool SetText(IntPtr hwnd, string text) => hwnd != IntPtr.Zero &&'
+    '    SendMessageTimeout(hwnd, 0x000C, IntPtr.Zero, text, 0x0002, 2000, out var result) != IntPtr.Zero && result != IntPtr.Zero;'
+    '}'
+) -join "`n"
+# 标准 WinForms 控件不一定提供 UIA 调用模式；输入只发送给已定位的本应用控件。
+Add-Type -TypeDefinition $nativeMethods
 $msi = (Resolve-Path -LiteralPath $Installer).Path
 $modelPath = (Resolve-Path -LiteralPath $Model).Path
 $evidence = (New-Item -Path $EvidenceDirectory -ItemType Directory -Force).FullName
@@ -64,31 +79,32 @@ function Test-ShortcutLaunch([string]$scenario) {
         $windowHandle = Wait-For {
             $app.Refresh()
             if ($app.HasExited) { throw "桌面程序提前退出：$($app.ExitCode)。" }
-            $app.MainWindowHandle
+            if ($app.MainWindowHandle -ne [IntPtr]::Zero) { $app.MainWindowHandle }
         } '从桌面快捷方式启动后，没有出现产品窗口。'
-        if ($app.Path -ine $exePath -or $app.MainWindowTitle -cne 'ModelPreviewEx') { throw '启动的进程或窗口不是安装的产品。' }
+        if ($app.Path -ine $exePath -or $app.MainWindowTitle -cne 'ModelPreviewEx') {
+            throw "启动的进程或窗口不是安装的产品：$($app.Path)，标题：$($app.MainWindowTitle)。"
+        }
 
         $element = [Windows.Automation.AutomationElement]
         $window = $element::FromHandle([IntPtr]$windowHandle)
-        $invoke = [Windows.Automation.InvokePattern]::Pattern
         $name = $element::NameProperty
         $id = $element::AutomationIdProperty
-        $children = [Windows.Automation.TreeScope]::Children
+        $class = $element::ClassNameProperty
         $descendants = [Windows.Automation.TreeScope]::Descendants
         $openButton = Wait-For { $window.FindFirst($descendants, (New-UiCondition $name '打开模型')) } '找不到「打开模型」按钮。'
-        $openButton.GetCurrentPattern($invoke).Invoke()
+        if (![DesktopWindowInput]::Click($openButton.Current.NativeWindowHandle)) { throw '无法点击「打开模型」。' }
 
         $dialogCondition = [Windows.Automation.AndCondition]::new(
             (New-UiCondition $element::ProcessIdProperty $app.Id), (New-UiCondition $name '选择模型'))
-        $dialog = Wait-For { $element::RootElement.FindFirst($children, $dialogCondition) } '未出现模型文件选择对话框。'
+        $dialog = Wait-For { $window.FindFirst($descendants, $dialogCondition) } '未出现模型文件选择对话框。'
         $fileNameCondition = [Windows.Automation.AndCondition]::new(
-            (New-UiCondition $element::ControlTypeProperty ([Windows.Automation.ControlType]::Edit)),
+            (New-UiCondition $class 'Edit'),
             [Windows.Automation.OrCondition]::new((New-UiCondition $id '1001'), (New-UiCondition $id '1148')))
         $fileName = $dialog.FindFirst($descendants, $fileNameCondition)
-        $confirm = $dialog.FindFirst($descendants, (New-UiCondition $id '1'))
-        if (!$fileName -or !$confirm) { throw '未找到文件名输入或打开按钮。' }
-        $fileName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($sample)
-        $confirm.GetCurrentPattern($invoke).Invoke()
+        $confirmCondition = [Windows.Automation.AndCondition]::new((New-UiCondition $class 'Button'), (New-UiCondition $id '1'))
+        $confirm = $dialog.FindFirst($descendants, $confirmCondition)
+        if (!$fileName -or !$confirm -or ![DesktopWindowInput]::SetText($fileName.Current.NativeWindowHandle, $sample) -or
+            ![DesktopWindowInput]::Click($confirm.Current.NativeWindowHandle)) { throw '无法在文件对话框选择样例。' }
 
         $frame = Wait-For {
             if (Test-Path -LiteralPath $previewLog) {
@@ -100,6 +116,10 @@ function Test-ShortcutLaunch([string]$scenario) {
                 }
             }
         } '通过窗口打开样例后，未收到对应模型的首帧。' 60
+        $app.Refresh()
+        if ($app.MainWindowTitle -cne "ModelPreviewEx - $([IO.Path]::GetFileName($sample))") {
+            throw '产品窗口没有显示已打开的模型名称。'
+        }
         [pscustomobject]@{ Scenario = $scenario; Shortcut = $linkPath; Target = $link.TargetPath; Process = $app.Path;
             Window = $app.MainWindowTitle; Sample = $sample; FirstFrame = $frame } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence "$scenario.json") -Encoding utf8

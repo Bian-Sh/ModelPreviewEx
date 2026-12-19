@@ -78,6 +78,7 @@
 
   <!-- Install folder: Program Files\ModelPreviewer\ -->
   <Fragment>
+    <StandardDirectory Id="DesktopFolder" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="ModelPreviewer">
         <!-- WEBDIR is the harvest root for the Web/ viewer bundle. -->
@@ -99,6 +100,12 @@
         <File Id="Wv2LoaderDll"   Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Shell.Register\bin\x64\Release\WebView2Loader.dll" />
         <!-- Microsoft WebView2 Evergreen bootstrapper; run by CA_InstallWebView2 if the runtime is missing. -->
         <File Id="WebView2Bootstrapper" Source="$(sys.SOURCEFILEDIR)assets\MicrosoftEdgeWebview2Setup.exe" />
+      </Component>
+      <Component Id="DesktopShortcutComponent" Directory="DesktopFolder">
+        <Shortcut Id="DesktopShortcut" Name="ModelPreviewEx" Target="[WindowsFolder]explorer.exe"
+            Description="打开资源管理器，按 Alt+P 显示预览窗格" />
+        <RegistryValue Root="HKMU" Key="Software\ModelPreviewEx\Installer" Name="DesktopShortcut"
+            Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

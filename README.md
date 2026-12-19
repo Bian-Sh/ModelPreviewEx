@@ -32,7 +32,7 @@
 
 ## 安装与使用
 
-从 [GitHub Releases](https://github.com/Bian-Sh/ModelPreviewEx/releases) 下载 Windows x64 MSI，或按下文自行构建。双击安装并接受管理员提示。打开资源管理器，用 `Alt+P` 启用预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
+从 [GitHub Releases](https://github.com/Bian-Sh/ModelPreviewEx/releases) 下载 Windows x64 MSI，或按下文自行构建。双击安装并接受管理员提示。安装完成后，双击桌面的 `ModelPreviewEx` 快捷方式打开资源管理器，用 `Alt+P` 启用预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
 
 ## 预览交互
 

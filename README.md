@@ -32,7 +32,7 @@
 
 ## 安装与使用
 
-从 [GitHub Releases](https://github.com/Bian-Sh/ModelPreviewEx/releases) 下载 Windows x64 MSI，或按下文自行构建。双击安装并接受管理员提示。安装完成后，双击桌面的 `ModelPreviewEx` 快捷方式打开资源管理器，用 `Alt+P` 启用预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
+从 [GitHub Releases](https://github.com/Bian-Sh/ModelPreviewEx/releases) 下载 Windows x64 MSI，或按下文自行构建。双击安装并接受管理员提示。安装后可双击桌面的 `ModelPreviewEx` 快捷方式启动独立预览窗口，选择「打开模型」。也可以在资源管理器里按 `Alt+P` 开启预览窗格，再选中模型。普通预览不需要联网；Windows 需要安装 Microsoft Edge WebView2 Runtime。
 
 ## 预览交互
 
@@ -80,7 +80,7 @@ dotnet test .\tests\ModelPreviewer.Shell.Tests\ModelPreviewer.Shell.Tests.csproj
 
 ## 发布与升级
 
-向 GitHub 推送形如 `vX.Y.Z` 的稳定 Tag，会触发[发布工作流](.github/workflows/release.yml)。Actions 按 Tag 构建并测试 x64 MSI，读回安装包版本，生成 `SHA256SUMS.txt`，再发布 `ModelPreviewEx-Setup-X.Y.Z-win-x64.msi` 和校验清单。普通分支推送不发版，不需要额外配置 PAT。建议用中文发布说明作为带附注 Tag 的正文。
+向 GitHub 推送形如 `vX.Y.Z` 的稳定 Tag，会触发[发布工作流](.github/workflows/release.yml)。Actions 构建 x64 MSI，实际安装并从桌面快捷方式打开样例模型，验证通过后才发布同一份 MSI 和 `SHA256SUMS.txt`。普通分支推送和手动验收运行不发版。`v0.6.0-r2` 是为修正旧版快捷方式保留的补发 Tag，安装和使用时版本仍为 `0.6.0`。
 
 选版本、推送、下载校验及升级验收使用项目级技能 [`$modelpreviewex-release`](.agents/skills/modelpreviewex-release/SKILL.md)。Tag 版本必须高于已安装版本才能原地升级；正式包是否实际安装通过，需要单独验收。
 

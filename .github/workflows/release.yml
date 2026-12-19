@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v0.6.0-r2'
+  workflow_dispatch:
+    inputs:
+      package_tag:
+        description: '仅构建并实装验收，不发布'
+        default: 'v0.6.0-r2'
+        required: true
 
 permissions:
   contents: read
@@ -17,11 +24,15 @@ jobs:
     name: 构建并校验 x64 MSI
     runs-on: windows-2025
     timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
     defaults:
       run:
         shell: pwsh
     env:
       npm_config_script_shell: pwsh.exe
+      PACKAGE_TAG: ${{ inputs.package_tag || github.ref_name }}
     outputs:
       version: ${{ steps.package.outputs.version }}
       tag_sha: ${{ steps.package.outputs.tag_sha }}
@@ -61,15 +72,19 @@ jobs:
       - name: 打包并读回 MSI 版本
         id: package
         run: |
-          $tagSha = git rev-parse --verify $env:GITHUB_REF
-          if ($LASTEXITCODE -ne 0) { throw '无法读取 Tag。' }
-          $tagCommit = git rev-parse --verify "$env:GITHUB_REF^{commit}"
-          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne (git rev-parse HEAD)) { throw '检出的提交不是发布 Tag 所指的提交。' }
-          $package = ./installer/release-package.ps1 -Tag $env:GITHUB_REF_NAME -Directory artifacts/installer
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-          $lines = git for-each-ref '--format=%(contents:subject)%0a%0a%(contents:body)' $env:GITHUB_REF
-          if ($LASTEXITCODE -ne 0) { throw '无法读取发布说明。' }
-          $notes = ($lines -join "`n").Trim()
+          $tagSha = ''
+          $notes = ''
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tagSha = git rev-parse --verify $env:GITHUB_REF
+            if ($LASTEXITCODE -ne 0) { throw '无法读取 Tag。' }
+            $tagCommit = git rev-parse --verify "$env:GITHUB_REF^{commit}"
+            if ($LASTEXITCODE -ne 0 -or $tagCommit -ne (git rev-parse HEAD)) { throw '检出的提交不是发布 Tag 所指的提交。' }
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $lines = git for-each-ref '--format=%(contents:subject)%0a%0a%(contents:body)' $env:GITHUB_REF
+            if ($LASTEXITCODE -ne 0) { throw '无法读取发布说明。' }
+            $notes = ($lines -join "`n").Trim()
+          }
+          $package = ./installer/release-package.ps1 -Tag $env:PACKAGE_TAG -Directory artifacts/installer
           if (!$notes) { $notes = "发布 ModelPreviewEx $($package.Version)。" }
           Set-Content -LiteralPath artifacts/installer/release-notes.md -Value $notes -Encoding utf8
           "version=$($package.Version)" >> $env:GITHUB_OUTPUT
@@ -77,6 +92,38 @@ jobs:
 
       - name: 运行 Shell x64 测试
         run: dotnet test tests/ModelPreviewer.Shell.Tests/ModelPreviewer.Shell.Tests.csproj -c Release -p:Platform=x64
+
+      - name: 实际安装并从桌面快捷方式打开样例
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          $previous = @{}
+          if ($env:PACKAGE_TAG -ceq 'v0.6.0-r2') {
+            # 补发专用：原 Release 已下线，从原发布工作流取回同一份 MSI。
+            gh run download 50445487408 --name ModelPreviewEx-0.6.0-win-x64 --dir artifacts/previous
+            if ($LASTEXITCODE -ne 0) { throw '无法取得原 0.6.0 的正式安装包。' }
+            $old = 'artifacts/previous/ModelPreviewEx-Setup-0.6.0-win-x64.msi'
+            if ((Get-FileHash -LiteralPath $old).Hash -ine '95feeed705a5b730db534410233cf1c6080386b800e19b6fd41fb6b05d99e97b') {
+              throw '旧包与原正式安装包的 SHA-256 不一致。'
+            }
+            $previous.PreviousInstaller = $old
+          }
+          ./installer/test-installed-desktop.ps1 @previous `
+            -Installer "artifacts/installer/ModelPreviewEx-Setup-$env:PACKAGE_VERSION-win-x64.msi" `
+            -Model src/ModelPreviewer.Viewer/public/test-models/duck.glb `
+            -EvidenceDirectory artifacts/installer-verification
+          ./installer/release-package.ps1 -Tag $env:PACKAGE_TAG -Directory artifacts/installer -VerifyOnly
+
+      - name: 归档实际安装验收证据
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-install-verification
+          path: artifacts/installer-verification/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 归档安装包与校验和
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -92,6 +139,7 @@ jobs:
   publish:
     name: 发布 GitHub Release
     needs: build
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

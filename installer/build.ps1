@@ -1,7 +1,10 @@
 # Builds the ModelPreviewer MSI end to end.
 # Run from the repo root:  powershell -ExecutionPolicy Bypass -File installer/build.ps1
 
-param([string]$ProductVersion = '0.3.7')
+param(
+    [string]$ProductVersion = '0.3.7',
+    [switch]$AllowSameVersionUpgrades
+)
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot/.."
@@ -20,7 +23,7 @@ try {
     Pop-Location
 }
 
-Write-Host "==> 2/5 shell (Release, x64)"
+Write-Host "==> 2/5 shell and desktop (Release, x64)"
 dotnet build "$PSScriptRoot/PreviewHostActions/ModelPreviewer.Installer.csproj" -c Release -p:Platform=x64
 if ($LASTEXITCODE -ne 0) { throw "安装器动作构建失败。" }
 
@@ -30,6 +33,9 @@ if ($LASTEXITCODE -ne 0) { throw "安装器动作构建失败。" }
 # in bin/Release — a mismatch that previously packaged a stale DLL.
 dotnet build "$root/src/ModelPreviewer.Shell.Register/ModelPreviewer.Shell.Register.csproj" -c Release -p:Platform=x64
 if ($LASTEXITCODE -ne 0) { throw "shell build failed" }
+
+dotnet build "$root/src/ModelPreviewer.Desktop/ModelPreviewer.Desktop.csproj" -c Release -p:Platform=x64 "-p:Version=$ProductVersion"
+if ($LASTEXITCODE -ne 0) { throw '桌面程序构建失败。' }
 
 # 直接打包本次重新暂存的 Viewer，避免编译输出残留旧哈希资源。
 $webFolder = Join-Path $root 'src/ModelPreviewer.Shell/Web'
@@ -86,7 +92,8 @@ if (-not (Test-Path $bootstrapper)) {
 
 Write-Host "==> 5/5 build MSI"
 New-Item -ItemType Directory -Force -Path "$PSScriptRoot/bin" | Out-Null
-$wixArguments = @('build', "$PSScriptRoot/ModelPreviewer.wxs", "$PSScriptRoot/WebFiles.wxs", '-o', "$PSScriptRoot/bin/ModelPreviewer.msi", '-arch', 'x64', '-d', "ProductVersion=$ProductVersion")
+$sameVersion = if ($AllowSameVersionUpgrades) { 'yes' } else { 'no' }
+$wixArguments = @('build', "$PSScriptRoot/ModelPreviewer.wxs", "$PSScriptRoot/WebFiles.wxs", '-o', "$PSScriptRoot/bin/ModelPreviewer.msi", '-arch', 'x64', '-d', "ProductVersion=$ProductVersion", '-d', "AllowSameVersionUpgrades=$sameVersion")
 wix @wixArguments
 if ($LASTEXITCODE -ne 0) { throw "msi build failed" }
 

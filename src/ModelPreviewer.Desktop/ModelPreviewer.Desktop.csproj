@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>ModelPreviewEx</AssemblyName>
+    <ApplicationIcon>ModelPreviewEx.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ModelPreviewer.Shell\ModelPreviewer.Shell.csproj" />
+    <None Include="..\ModelPreviewer.Shell\Web\**\*" LinkBase="Web" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

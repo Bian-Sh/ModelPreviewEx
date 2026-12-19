@@ -8,7 +8,8 @@
       Version="$(var.ProductVersion)"
       UpgradeCode="A7B8C9D0-E1F2-4A3B-9C5D-6E7F8091A2B3">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of 3D Model Preview is already installed."
+        AllowSameVersionUpgrades="$(var.AllowSameVersionUpgrades)" />
 
     <Media Id="1" Cabinet="modelpreviewer.cab" EmbedCab="yes" />
 
@@ -101,9 +102,15 @@
         <!-- Microsoft WebView2 Evergreen bootstrapper; run by CA_InstallWebView2 if the runtime is missing. -->
         <File Id="WebView2Bootstrapper" Source="$(sys.SOURCEFILEDIR)assets\MicrosoftEdgeWebview2Setup.exe" />
       </Component>
+      <Component Id="DesktopAppComponent">
+        <File Id="DesktopAppExe" KeyPath="yes"
+            Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Desktop\bin\x64\Release\ModelPreviewEx.exe" />
+        <File Id="DesktopAppConfig"
+            Source="$(sys.SOURCEFILEDIR)..\src\ModelPreviewer.Desktop\bin\x64\Release\ModelPreviewEx.exe.config" />
+      </Component>
       <Component Id="DesktopShortcutComponent" Directory="DesktopFolder">
-        <Shortcut Id="DesktopShortcut" Name="ModelPreviewEx" Target="[WindowsFolder]explorer.exe"
-            Description="打开资源管理器，按 Alt+P 显示预览窗格" />
+        <Shortcut Id="DesktopShortcut" Name="ModelPreviewEx" Target="[#DesktopAppExe]"
+            WorkingDirectory="INSTALLFOLDER" Description="打开 ModelPreviewEx 模型预览" />
         <RegistryValue Root="HKMU" Key="Software\ModelPreviewEx\Installer" Name="DesktopShortcut"
             Type="integer" Value="1" KeyPath="yes" />
       </Component>
